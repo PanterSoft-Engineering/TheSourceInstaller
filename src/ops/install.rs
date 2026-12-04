@@ -12,6 +12,24 @@ fn is_dir_empty(dir: &Path) -> Result<bool> {
     Ok(entries.next().is_none())
 }
 
+fn check_installed_something(pkg: &Package, install_dir: &Path) -> Result<()> {
+    // A build that exits zero having installed nothing is not a success. It is
+    // usually a package whose install step ignored the prefix it was given:
+    // liburing ran `./configure` with no --prefix and then `make install
+    // prefix=...`, which cannot retarget the paths configure had already baked
+    // in, so the files landed in /usr and TSI reported OK over an empty tree.
+    if is_dir_empty(install_dir)? {
+        anyhow::bail!(
+            "{} installed no files into {}. Its build succeeded, so the install step \
+             most likely wrote somewhere else -- check that the package passes the \
+             prefix to configure, not only to `make install`.",
+            pkg.name,
+            install_dir.display()
+        );
+    }
+    Ok(())
+}
+
 /// Fetches, builds, links, and records a package under prefix.
 pub fn install_package(
     pkg: &Package,
@@ -78,7 +96,9 @@ pub fn install_package(
         std::fs::remove_dir_all(&install_dir).context("Clean stale install dir")?;
     }
 
-    build::build(
+    let log_path = build::log_path(prefix, &pkg.name);
+    build::begin_log(&log_path);
+    let build_result = build::build(
         pkg,
         &source_dir,
         &build_dir,
@@ -86,22 +106,10 @@ pub fn install_package(
         &main_install,
         isolated,
         verbose,
-    )?;
-
-    // A build that exits zero having installed nothing is not a success. It is
-    // usually a package whose install step ignored the prefix it was given:
-    // liburing ran `./configure` with no --prefix and then `make install
-    // prefix=...`, which cannot retarget the paths configure had already baked
-    // in, so the files landed in /usr and TSI reported OK over an empty tree.
-    if is_dir_empty(&install_dir)? {
-        anyhow::bail!(
-            "{} installed no files into {}. Its build succeeded, so the install step \
-             most likely wrote somewhere else -- check that the package passes the \
-             prefix to configure, not only to `make install`.",
-            pkg.name,
-            install_dir.display()
-        );
-    }
+    )
+    .and_then(|()| check_installed_something(pkg, &install_dir));
+    build::end_log(&log_path, build_result.as_ref().err());
+    build_result?;
 
     link::create_symlinks(&install_dir, &main_install)?;
 

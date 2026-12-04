@@ -241,12 +241,17 @@ tsi doctor [options]
 **Options:**
 
 - `--prefix PATH` - Installation prefix
+- `--report [PATH]` - Write a support report to PATH (default `./tsi-report-<timestamp>.txt`) and print its path
 
 **Examples:**
 
 ```bash
 tsi doctor
+tsi doctor --report
+tsi doctor --report ~/tsi-report.txt
 ```
+
+The report contains the TSI version, OS/architecture, prefix, config, the check results above, installed packages with versions, and the last 200 lines of the build log of each package whose last build failed (kept in `<prefix>/logs/<package>.log`, removed again after a successful build). Your home directory is replaced by `~` and URL credentials (`user:pass@`) are removed, but please skim it before sharing.
 
 Doctor checks for:
 

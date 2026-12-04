@@ -96,7 +96,12 @@ _tsi() {
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "--verbose[Show full build output]"
                     ;;
-                doctor|ui)
+                doctor)
+                    _arguments \
+                        "--prefix[Installation prefix]:directory:_files -/" \
+                        "--report[Write a support report file]::file:_files"
+                    ;;
+                ui)
                     _arguments \
                         "--prefix[Installation prefix]:directory:_files -/"
                     ;;

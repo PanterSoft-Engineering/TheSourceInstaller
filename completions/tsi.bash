@@ -190,7 +190,19 @@ print(' '.join(sorted(set(versions), reverse=True)))
             return 0
             ;;
 
-        search|doctor|ui)
+        doctor)
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--prefix --report" -- ${cur}))
+            fi
+            return 0
+            ;;
+
+        --report)
+            COMPREPLY=($(compgen -f -- ${cur}))
+            return 0
+            ;;
+
+        search|ui)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--prefix" -- ${cur}))
             fi
