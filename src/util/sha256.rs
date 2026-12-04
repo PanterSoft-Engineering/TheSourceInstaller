@@ -96,6 +96,7 @@ fn hash(data: &[u8]) -> [u8; 32] {
     // Process all full 64-byte blocks.
     let full_blocks = data.len() / 64;
     for i in 0..full_blocks {
+        // infallible: the slice is exactly 64 bytes
         let block: &[u8; 64] = data[i * 64..(i + 1) * 64].try_into().unwrap();
         compress(&mut state, block);
     }
@@ -113,6 +114,7 @@ fn hash(data: &[u8]) -> [u8; 32] {
     buf[len_offset..len_offset + 8].copy_from_slice(&bit_len.to_be_bytes());
 
     for i in 0..pad_blocks {
+        // infallible: the slice is exactly 64 bytes
         let block: &[u8; 64] = buf[i * 64..(i + 1) * 64].try_into().unwrap();
         compress(&mut state, block);
     }
