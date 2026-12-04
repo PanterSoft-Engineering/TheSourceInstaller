@@ -6,7 +6,7 @@ A distribution-independent source-based package manager that enables building pa
 
 ## Features
 
-- **Cross-Platform**: Works on macOS, Linux, and Windows
+- **Platforms**: package builds are tested on Linux x86_64 and macOS arm64 (see `tsi-packages/PACKAGES_STATUS.md`). Other Unix-likes are expected to work but are untested. Windows support is experimental.
 - **Distribution Independent**: Works on any Linux/Unix distribution
 - **Source-Based**: Builds everything from source code
 - **Built-in HTTP & Archives**: No system curl, wget, or tar required — downloads and extracts via pure Rust
