@@ -28,6 +28,7 @@ _tsi() {
             local commands=(
                 "install:Install a package"
                 "uninstall:Remove an installed package"
+                "rollback:Restore the previous version of a package"
                 "upgrade:Upgrade installed packages"
                 "list:List installed packages"
                 "search:Search available packages"
@@ -57,6 +58,11 @@ _tsi() {
                         "--force[Remove even if other installed packages depend on it]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "*:package:->installed_packages"
+                    ;;
+                rollback)
+                    _arguments \
+                        "--prefix[Installation prefix]:directory:_files -/" \
+                        "1:package:->installed_packages"
                     ;;
                 upgrade)
                     _arguments \
@@ -150,7 +156,7 @@ _tsi() {
                 fi
             fi
             ;;
-        uninstall|upgrade)
+        uninstall|upgrade|rollback)
             if [[ $state == installed_packages ]]; then
                 local installed=($(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null))
                 (( ${#installed[@]} > 0 )) && _describe 'installed package' installed
