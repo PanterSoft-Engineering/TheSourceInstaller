@@ -74,6 +74,31 @@ Exits non-zero if any named package was refused or failed, so scripts can't mist
 partial uninstall for a clean one. Packages that were simply not installed are a warning,
 not a failure.
 
+### Rollback
+
+Restore the previously installed version of a package after an upgrade.
+
+```bash
+tsi rollback <package> [options]
+```
+
+`tsi upgrade` keeps the files of the version it replaced (unlinked) instead of deleting
+them. Rollback unlinks the current version and links the previous one; the version you
+rolled back from becomes the new previous, so running it twice undoes itself. Only one
+previous version is kept: a further upgrade deletes the oldest. `tsi uninstall` removes
+both. Errors if the package has no previous version.
+
+**Options:**
+
+- `--prefix PATH` - Installation prefix
+
+**Examples:**
+
+```bash
+tsi upgrade curl
+tsi rollback curl
+```
+
 ### Remove
 
 Uninstall TSI from the system. Removes the installation prefix (binary, completions, package database, and all installed packages). You will be asked to confirm unless `--yes` is used.

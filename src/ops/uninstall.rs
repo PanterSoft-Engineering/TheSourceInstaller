@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub fn uninstall_package(name: &str, prefix: &Path, db: &mut Database) -> Result<bool> {
     let pkg = match db.get(name) {
-        Some(p) => p,
+        Some(p) => p.clone(),
         None => return Ok(false),
     };
 
@@ -13,6 +13,10 @@ pub fn uninstall_package(name: &str, prefix: &Path, db: &mut Database) -> Result
     if install_path.exists() {
         remove_symlinks_to_package(install_path, &prefix.join("install"))?;
         fs::remove_dir_all(install_path).context("Remove install dir")?;
+    }
+    // The kept previous version goes too.
+    if let Some(prev) = &pkg.previous {
+        remove_old_install(Path::new(&prev.install_path), prefix)?;
     }
 
     db.remove(name)?;
@@ -31,7 +35,10 @@ pub fn remove_old_install(old_install_path: &Path, prefix: &Path) -> Result<()> 
 
 /// Undoes `link::create_symlinks`: it links `lib64` into `lib` and recurses into
 /// subdirectories, so the shared dirs are walked recursively rather than one level.
-fn remove_symlinks_to_package(package_install_dir: &Path, main_install_dir: &Path) -> Result<()> {
+pub fn remove_symlinks_to_package(
+    package_install_dir: &Path,
+    main_install_dir: &Path,
+) -> Result<()> {
     for subdir in ["bin", "lib", "include", "share"] {
         let main_subdir = main_install_dir.join(subdir);
         if main_subdir.is_dir() {

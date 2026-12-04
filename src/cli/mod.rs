@@ -4,6 +4,7 @@ mod info;
 mod install;
 mod list;
 mod remove;
+mod rollback;
 mod search;
 mod self_update;
 pub mod ui;
@@ -47,6 +48,8 @@ pub enum Commands {
     Install(install::InstallArgs),
     /// Remove an installed package
     Uninstall(uninstall::UninstallArgs),
+    /// Restore the previously installed version of a package
+    Rollback(rollback::RollbackArgs),
     /// Upgrade installed package(s)
     Upgrade(upgrade::UpgradeArgs),
     /// List installed packages
@@ -75,6 +78,7 @@ pub fn prefix_from_cli(cli: &Cli) -> Option<&str> {
     match &cli.command {
         Commands::Install(a) => a.prefix.as_deref(),
         Commands::Uninstall(a) => a.prefix.as_deref(),
+        Commands::Rollback(a) => a.prefix.as_deref(),
         Commands::Upgrade(a) => a.prefix.as_deref(),
         Commands::List(a) => a.prefix.as_deref(),
         Commands::Search(a) => a.prefix.as_deref(),
@@ -97,6 +101,7 @@ pub fn run_with(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::Install(args) => install::run(args),
         Commands::Uninstall(args) => uninstall::run(args),
+        Commands::Rollback(args) => rollback::run(args),
         Commands::Upgrade(args) => upgrade::run(args),
         Commands::List(args) => list::run(args),
         Commands::Search(args) => search::run(args),

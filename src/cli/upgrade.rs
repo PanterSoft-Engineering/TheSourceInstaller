@@ -1,6 +1,6 @@
 use crate::core::bootstrap;
 use crate::core::config::Config;
-use crate::core::database::Database;
+use crate::core::database::{Database, PreviousVersion};
 use crate::core::registry::Registry;
 use crate::core::resolver;
 use crate::ops::install as ops_install;
@@ -50,6 +50,7 @@ pub fn run(args: UpgradeArgs) -> Result<()> {
                     // beside the old one. The old one is removed only once the new one is
                     // linked and recorded; a failed build leaves it installed and linked.
                     let old_install_path = std::path::PathBuf::from(&installed.install_path);
+                    let old_version = installed.version.clone();
                     let mut installed_set = db_mut.installed_set();
                     installed_set.remove(name);
                     let packages = resolver::resolve(
@@ -73,7 +74,16 @@ pub fn run(args: UpgradeArgs) -> Result<()> {
                             args.verbose,
                         )?;
                     }
-                    crate::ops::uninstall::remove_old_install(&old_install_path, &prefix)?;
+                    // Keep the replaced version on disk, unlinked, for `tsi rollback`.
+                    crate::ops::rollback::keep_old_install(
+                        name,
+                        PreviousVersion {
+                            version: old_version,
+                            install_path: old_install_path.to_string_lossy().to_string(),
+                        },
+                        &prefix,
+                        &mut db_mut,
+                    )?;
                 } else {
                     ui::output::detail(format!(
                         "{} {} is already up to date",
