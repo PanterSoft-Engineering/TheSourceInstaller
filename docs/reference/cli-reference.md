@@ -35,6 +35,7 @@ tsi install <package-name>@<version> [options]
 - `--force` - Force reinstall even if already installed
 - `--prefix PATH` - Installation prefix
 - `--verbose` - Show full build output (default: compact, one line per step like Homebrew)
+- `--locked [PATH]` - Install exactly the versions in a lock file (default: `./tsi.lock`); see [Lock](#lock)
 
 **Examples:**
 
@@ -43,6 +44,38 @@ tsi install zlib
 tsi install curl@8.7.1
 tsi install --prefix /opt/tsi cmake
 tsi install --verbose curl   # full configure/make output
+tsi install --locked         # reproduce the installs recorded in ./tsi.lock
+```
+
+With `--locked`, no package names are given. Each lock entry's `url` and `sha256` are
+compared with the current package definition before anything is built. If any entry
+mismatches, or its definition or version is missing, all mismatches are listed and the
+command fails without building. Entries already installed at the locked version are
+skipped; the rest are installed in dependency order. Entries without a `sha256` produce
+a warning.
+
+### Lock
+
+Write a lock file describing every installed package.
+
+```bash
+tsi lock [--output PATH] [--prefix PATH]
+```
+
+**Options:**
+
+- `--output PATH` - Where to write the lock file (default: `./tsi.lock`)
+- `--prefix PATH` - Installation prefix
+
+The file is TOML with a header (`lock_version = 1`, `tsi_version`) and one `[[package]]`
+table per package, sorted by name so it diffs cleanly. Each entry has `name`, `version`,
+`source_type`, `url`, `rev` (git sources: commit, tag or branch), `sha256` (when the
+definition has one) and `dependencies`. Source data comes from the package definition
+of the installed version.
+
+```bash
+tsi lock
+tsi lock --output ci/tsi.lock
 ```
 
 ### Uninstall
