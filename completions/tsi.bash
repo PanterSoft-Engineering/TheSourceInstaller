@@ -30,13 +30,13 @@ _tsi() {
     cword=$COMP_CWORD
 
     # All TSI commands
-    local commands="install uninstall upgrade list search info update self-update doctor remove bootstrap ui --help --version -h -v"
+    local commands="install lock uninstall upgrade list search info update self-update doctor remove bootstrap ui --help --version -h -v"
 
     # Handle command-specific completions
     case ${prev} in
         install)
             if [[ ${cur} == -* ]]; then
-                COMPREPLY=($(compgen -W "--force --prefix --verbose" -- ${cur}))
+                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked" -- ${cur}))
             elif [[ ${cur} == *@ ]]; then
                 # User typed package@, show versions
                 local pkg_name="${cur%@}"
@@ -101,6 +101,16 @@ print(' '.join(sorted(set(versions), reverse=True)))
             return 0
             ;;
 
+        lock)
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--output --prefix" -- ${cur}))
+            fi
+            return 0
+            ;;
+        --output|--locked)
+            COMPREPLY=($(compgen -f -- ${cur}))
+            return 0
+            ;;
         uninstall)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--force --prefix" -- ${cur}))
@@ -238,7 +248,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 return 0
             elif [[ ${cur} == -* ]]; then
                 # Complete install options
-                COMPREPLY=($(compgen -W "--force --prefix --verbose" -- ${cur}))
+                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked" -- ${cur}))
                 return 0
             else
                 # Complete packages

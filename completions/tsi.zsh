@@ -27,6 +27,7 @@ _tsi() {
         command)
             local commands=(
                 "install:Install a package"
+                "lock:Write a lock file of installed packages"
                 "uninstall:Remove an installed package"
                 "upgrade:Upgrade installed packages"
                 "list:List installed packages"
@@ -50,7 +51,13 @@ _tsi() {
                         "--force[Force reinstall]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "--verbose[Show full build output]" \
+                        "--locked[Install from a lock file]::lock file:_files" \
                         "*:package:->packages"
+                    ;;
+                lock)
+                    _arguments \
+                        "--output[Lock file to write]:file:_files" \
+                        "--prefix[Installation prefix]:directory:_files -/"
                     ;;
                 uninstall)
                     _arguments \

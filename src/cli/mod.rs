@@ -3,6 +3,7 @@ mod doctor;
 mod info;
 mod install;
 mod list;
+mod lock;
 mod remove;
 mod search;
 mod self_update;
@@ -49,6 +50,8 @@ pub enum Commands {
     Uninstall(uninstall::UninstallArgs),
     /// Upgrade installed package(s)
     Upgrade(upgrade::UpgradeArgs),
+    /// Write a lock file of the installed packages
+    Lock(lock::LockArgs),
     /// List installed packages
     List(list::ListArgs),
     /// Search available packages
@@ -76,6 +79,7 @@ pub fn prefix_from_cli(cli: &Cli) -> Option<&str> {
         Commands::Install(a) => a.prefix.as_deref(),
         Commands::Uninstall(a) => a.prefix.as_deref(),
         Commands::Upgrade(a) => a.prefix.as_deref(),
+        Commands::Lock(a) => a.prefix.as_deref(),
         Commands::List(a) => a.prefix.as_deref(),
         Commands::Search(a) => a.prefix.as_deref(),
         Commands::Info(a) => a.prefix.as_deref(),
@@ -98,6 +102,7 @@ pub fn run_with(cli: Cli) -> Result<()> {
         Commands::Install(args) => install::run(args),
         Commands::Uninstall(args) => uninstall::run(args),
         Commands::Upgrade(args) => upgrade::run(args),
+        Commands::Lock(args) => lock::run(args),
         Commands::List(args) => list::run(args),
         Commands::Search(args) => search::run(args),
         Commands::Info(args) => info::run(args),
