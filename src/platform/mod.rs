@@ -227,26 +227,20 @@ pub fn is_system_dir(path: &Path) -> bool {
     ];
     #[cfg(not(unix))]
     const SYSTEM: &[&str] = &[];
-    if SYSTEM
+    let is_system = SYSTEM
         .iter()
-        .any(|s| path == Path::new(s) || path == normalize(Path::new(s)))
-    {
-        return true;
-    }
+        .any(|s| path == Path::new(s) || path == normalize(Path::new(s)));
     #[cfg(windows)]
-    for var in [
-        "SystemRoot",
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-        "ProgramData",
-    ] {
-        if let Some(dir) = std::env::var_os(var) {
-            if path == normalize(Path::new(&dir)) {
-                return true;
-            }
-        }
-    }
-    false
+    let is_system = is_system
+        || [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramData",
+        ]
+        .iter()
+        .any(|var| std::env::var_os(var).is_some_and(|dir| path == normalize(Path::new(&dir))));
+    is_system
 }
 
 /// Resolves symlinks when the path exists (so `/usr/../usr` or a symlinked home
