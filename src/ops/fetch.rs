@@ -799,8 +799,9 @@ mod tests {
         git(&["commit", "-q", "-m", "c"], &repo);
 
         let json = format!(
-            r#"{{"name":"p","version":"1.0","source":{{"type":"git","url":"{}","commit":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}}}"#,
-            repo.display()
+            r#"{{"name":"p","version":"1.0","source":{{"type":"git","url":{},"commit":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}}}"#,
+            // JSON-quoted: a Windows path's backslashes are not valid JSON escapes.
+            serde_json::to_string(&repo.display().to_string()).unwrap()
         );
         let pkg = crate::core::package::parse_package_file(&json).unwrap()[0].clone();
         let dest = dir.path().join("sources");
