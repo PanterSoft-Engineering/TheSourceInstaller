@@ -36,10 +36,7 @@ jobs:
           - {platform: linux-aarch64, runner: ubuntu-24.04-arm, docker: linux/arm64, emulated: false, distro: ubuntu, image: "ubuntu:24.04"}
           - {platform: linux-aarch64, runner: ubuntu-24.04-arm, docker: linux/arm64, emulated: false, distro: fedora, image: "fedora:latest"}
           - {platform: linux-i686, runner: ubuntu-latest, docker: linux/386, emulated: true, distro: alpine, image: "alpine:latest"}
-          # Debian 13 (trixie) demoted i386 to a partial port: apt-get inside its
-          # linux/386 image can't resolve deb.debian.org on the runners, so the C
-          # toolchain never installs. 12 (bookworm) is the last full i386 release.
-          - {platform: linux-i686, runner: ubuntu-latest, docker: linux/386, emulated: true, distro: debian, image: "debian:bookworm-slim"}
+          - {platform: linux-i686, runner: ubuntu-latest, docker: linux/386, emulated: true, distro: debian, image: "debian:stable-slim"}
           - {platform: linux-armv7, runner: ubuntu-latest, docker: linux/arm/v7, emulated: true, distro: alpine, image: "alpine:latest"}
           - {platform: linux-armv7, runner: ubuntu-latest, docker: linux/arm/v7, emulated: true, distro: debian, image: "debian:stable-slim"}
           # Debian has no armv6 image (armel targets v5), so alpine only.
