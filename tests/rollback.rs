@@ -35,6 +35,8 @@ fn make_version(prefix: &Path, name: &str, version: &str) -> PathBuf {
     dir
 }
 
+// Only the unix-only links test reads link targets; on Windows it would be dead code.
+#[cfg(unix)]
 fn link_target(prefix: &Path, name: &str) -> PathBuf {
     std::fs::read_link(prefix.join("install/bin").join(name)).unwrap()
 }
