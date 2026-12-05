@@ -1,6 +1,7 @@
 #!/bin/sh
 # TSI One-Line Bootstrap Installer
-# Downloads TSI source and builds the Rust binary
+# Installs the pre-built tsi binary (or builds it with cargo), fetches package
+# definitions and puts tsi on PATH. Running it again updates the installation.
 # Requires: curl or wget, and either a pre-built binary or Rust toolchain (cargo)
 # POSIX-compliant shell script
 
@@ -31,13 +32,33 @@ else
     NON_INTERACTIVE=false
 fi
 
+# The user's own PATH, before this script adds the prefix to it: tells whether
+# TSI is already reachable from their shells.
+USER_PATH="$PATH"
+
 if [ -d "${PREFIX}/bin" ]; then
     export PATH="${PREFIX}/bin:${PATH}"
 fi
 
-log_info() { echo "[INFO] $*"; }
-log_warn() { echo "[WARN] $*"; }
-log_error() { echo "[ERROR] $*" >&2; }
+# TSI palette (docs/brand.md): brand Terminal Red for info, yellow for
+# warnings, bright bold red for errors. Only on a terminal, and never when
+# NO_COLOR is set (https://no-color.org).
+C_BRAND='' C_WARN='' C_ERR='' C_RESET=''
+if [ -z "${NO_COLOR:-}" ] && [ -t 1 ]; then
+    C_BRAND=$(printf '\033[38;5;167m')
+    C_WARN=$(printf '\033[33m')
+    C_RESET=$(printf '\033[0m')
+fi
+if [ -z "${NO_COLOR:-}" ] && [ -t 2 ]; then
+    C_ERR=$(printf '\033[1;91m')
+    C_ERR_RESET=$(printf '\033[0m')
+else
+    C_ERR_RESET=''
+fi
+
+log_info() { printf '%s[INFO]%s %s\n' "$C_BRAND" "$C_RESET" "$*"; }
+log_warn() { printf '%s[WARN]%s %s\n' "$C_WARN" "$C_RESET" "$*"; }
+log_error() { printf '%s[ERROR]%s %s\n' "$C_ERR" "$C_ERR_RESET" "$*" >&2; }
 
 command_exists() {
     if [ -d "${PREFIX}/bin" ] && [ -x "${PREFIX}/bin/$1" ]; then return 0; fi
@@ -64,6 +85,65 @@ download_file() {
     fi
 }
 
+# Every line the installer writes into a shell profile ends with this, so
+# uninstall can find and remove exactly those lines.
+PATH_MARKER="# added by the TSI installer"
+
+# The startup file of the user's shell, where a PATH line takes effect.
+shell_profile() {
+    case "$(basename "${SHELL:-sh}")" in
+        zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+        bash)
+            # macOS Terminal opens login shells, which read .bash_profile.
+            if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+                echo "$HOME/.bash_profile"
+            else
+                echo "$HOME/.bashrc"
+            fi
+            ;;
+        fish) echo "$HOME/.config/fish/conf.d/tsi.fish" ;;
+        *) echo "$HOME/.profile" ;;
+    esac
+}
+
+# Puts $1 on PATH for new shells by adding one marked line to the shell
+# profile. Returns 0 when TSI is (or will be) on PATH, 1 when the user has to
+# do it. Skips the edit when $1 is already on PATH, already in the profile, or
+# TSI_NO_MODIFY_PATH is set.
+setup_path() {
+    bin="$1"
+    case ":$USER_PATH:" in *":$bin:"*) return 0 ;; esac
+    case "${TSI_NO_MODIFY_PATH:-}" in 1|true|yes) return 1 ;; esac
+    # Write $HOME rather than the expanded path, so the line reads as usual.
+    case "$bin" in
+        "$HOME"/*) shown="\$HOME${bin#"$HOME"}" ;;
+        *) shown="$bin" ;;
+    esac
+    profile=$(shell_profile)
+    if [ -f "$profile" ] && grep -F "$PATH_MARKER" "$profile" | grep -qF "\"$shown"; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$profile")" 2>/dev/null || true
+    case "$profile" in
+        *.fish) line="fish_add_path \"$shown\"  $PATH_MARKER" ;;
+        *) line="export PATH=\"$shown:\$PATH\"  $PATH_MARKER" ;;
+    esac
+    printf '\n%s\n' "$line" >> "$profile" 2>/dev/null || return 1
+    PATH_PROFILE="$profile"
+    return 0
+}
+
+# Removes the lines setup_path added, from every profile it may have used.
+remove_path_setup() {
+    for f in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile"; do
+        [ -f "$f" ] && grep -qF "$PATH_MARKER" "$f" || continue
+        { grep -vF "$PATH_MARKER" "$f" || true; } > "$f.tsi-tmp" && cat "$f.tsi-tmp" > "$f"
+        rm -f "$f.tsi-tmp"
+        log_info "Removed TSI from PATH in $f"
+    done
+    rm -f "$HOME/.config/fish/conf.d/tsi.fish"
+}
+
 check_tsi_installed() {
     tsi_bin="${PREFIX}/bin/tsi"
     [ -f "$tsi_bin" ] && [ -x "$tsi_bin" ] && return 0
@@ -85,6 +165,15 @@ run_uninstall() {
         log_error "No TSI installation found at $PREFIX_ABS"
         exit 1
     fi
+    # Strip trailing slashes so "/usr/" matches "/usr" below.
+    while [ "${#PREFIX_ABS}" -gt 1 ] && [ "${PREFIX_ABS%/}" != "$PREFIX_ABS" ]; do
+        PREFIX_ABS="${PREFIX_ABS%/}"
+    done
+    case "$PREFIX_ABS" in
+        /|/usr|/usr/local|/opt|/bin|/sbin|/lib|/lib64|/etc|/var|/var/lib|/home|/root|/tmp|/srv|/Users|/Applications|/Library|/System|/opt/homebrew|"$HOME")
+            log_error "$PREFIX_ABS is a system directory, not a TSI prefix. Refusing to remove."
+            exit 1 ;;
+    esac
     if [ ! -f "$PREFIX_ABS/bin/tsi" ] && [ ! -f "$PREFIX_ABS/bin/tsi.exe" ]; then
         log_error "No TSI binary under $PREFIX_ABS. Refusing to remove (not a TSI install?)."
         exit 1
@@ -99,10 +188,20 @@ run_uninstall() {
             exit 1
         fi
     fi
-    log_info "Removing $PREFIX_ABS..."
-    rm -rf "$PREFIX_ABS"
+    log_info "Removing TSI from $PREFIX_ABS..."
+    # Only what TSI created; the prefix itself goes only if that leaves it empty.
+    for d in packages sources build db install tmp-repo-update tmp-self-update; do
+        rm -rf "${PREFIX_ABS:?}/$d"
+    done
+    rm -f "$PREFIX_ABS/bin/tsi" "$PREFIX_ABS/bin/tsi.exe" \
+        "$PREFIX_ABS/share/completions/tsi.bash" "$PREFIX_ABS/share/completions/tsi.zsh" \
+        "$PREFIX_ABS/tsi.toml" "$PREFIX_ABS/.tsi-install.lock" "$PREFIX_ABS/.tsi-prefix"
+    for d in share/completions share bin; do
+        rmdir "$PREFIX_ABS/$d" 2>/dev/null || true
+    done
+    rmdir "$PREFIX_ABS" 2>/dev/null || log_info "Kept $PREFIX_ABS: it holds files TSI did not create."
+    remove_path_setup
     log_info "TSI uninstalled."
-    log_info "Remove from your shell profile: export PATH=\"\$HOME/.tsi/bin:\$PATH\""
 }
 
 detect_arch() {
@@ -117,7 +216,12 @@ detect_arch() {
     case "$UNAME_M" in
         x86_64|amd64) ARCH="x86_64" ;;
         aarch64|arm64) ARCH="aarch64" ;;
-        armv7l) ARCH="armv7" ;;
+        i686) ARCH="i686" ;;
+        # armv8l is a 32-bit userland on a 64-bit ARM kernel: it runs armv7 code.
+        armv7l|armv8l) ARCH="armv7" ;;
+        armv6l) ARCH="armv6" ;;
+        riscv64) ARCH="riscv64" ;;
+        ppc64le) ARCH="ppc64le" ;;
         *) ARCH="" ;;
     esac
     echo "${OS}-${ARCH}"
@@ -138,6 +242,9 @@ main() {
                 echo ""
                 echo "Usage: $0 [options]"
                 echo ""
+                echo "Running it again updates an existing installation."
+                echo "It adds TSI to PATH in your shell profile (TSI_NO_MODIFY_PATH=1 skips that)."
+                echo ""
                 echo "Options:"
                 echo "  --repair          Repair/update existing TSI installation"
                 echo "  --uninstall       Remove TSI completely from the system"
@@ -146,8 +253,9 @@ main() {
                 echo "  --help, -h        Show this help"
                 echo ""
                 echo "Examples:"
-                echo "  PREFIX=~/.tsi curl -fsSL .../tsi-bootstrap.sh | sh"
-                echo "  REPAIR=1 curl -fsSL .../tsi-bootstrap.sh | sh"
+                echo "  curl -fsSL .../tsi-bootstrap.sh | sh"
+                echo "  curl -fsSL .../tsi-bootstrap.sh | sh -s -- --prefix /opt/tsi"
+                echo "  curl -fsSL .../tsi-bootstrap.sh | TSI_NO_MODIFY_PATH=1 sh"
                 echo "  curl -fsSL .../tsi-bootstrap.sh | sh -s -- --uninstall"
                 exit 0
                 ;;
@@ -160,25 +268,15 @@ main() {
         return
     fi
 
+    # Running the installer again is how you update: an existing install is
+    # upgraded in place (same as --repair), keeping packages and data.
+    if [ "$REPAIR_MODE" != true ] && check_tsi_installed; then
+        REPAIR_MODE=true
+    fi
     if [ "$REPAIR_MODE" = true ]; then
-        log_info "TSI Repair/Update Mode"
+        log_info "Updating TSI in $PREFIX"
     else
-        log_info "TSI One-Line Bootstrap Installer"
-        log_info "Installation prefix: $PREFIX"
-        if check_tsi_installed; then
-            if [ "$NON_INTERACTIVE" = true ]; then
-                log_error "TSI already installed. Use REPAIR=1 to update."
-                exit 1
-            fi
-            if [ -t 1 ] && [ -c /dev/tty ] 2>/dev/null; then
-                { printf "[INFO] TSI already installed. Proceed with fresh install? (yes to continue): " > /dev/tty
-                  read -r r < /dev/tty; printf "\n" > /dev/tty; }
-                [ "$r" != "yes" ] && { log_info "Cancelled."; exit 0; }
-            else
-                log_error "TSI already installed. Use REPAIR=1 to update."
-                exit 1
-            fi
-        fi
+        log_info "Installing TSI to $PREFIX"
     fi
 
     mkdir -p "$INSTALL_DIR"
@@ -290,6 +388,8 @@ main() {
 
     log_info "Installing TSI to $PREFIX..."
     mkdir -p "$PREFIX/bin"
+    # Marks the directory as a TSI prefix, so tsi knows where its data lives.
+    [ -f "$PREFIX/.tsi-prefix" ] || echo "This directory is a TSI (The Source Installer) prefix." > "$PREFIX/.tsi-prefix"
     cp "$TSI_BINARY" "$PREFIX/bin/tsi"
     chmod +x "$PREFIX/bin/tsi"
 
@@ -314,18 +414,30 @@ main() {
         done
         log_info "  Copied $count package definitions"
     else
-        log_info "  None bundled; run 'tsi update' to fetch them"
+        # No bundled definitions (tarball download): fetch them now, so
+        # `tsi install` works right away.
+        if "$PREFIX/bin/tsi" update --prefix "$PREFIX" >/dev/null 2>&1; then
+            log_info "  Fetched the latest package definitions"
+        else
+            log_warn "  Could not fetch package definitions; run 'tsi update' later"
+        fi
     fi
 
+    PATH_PROFILE=""
     log_info ""
-    log_info "TSI installed successfully!"
-    log_info ""
-    log_info "Add to PATH:"
-    log_info "  export PATH=\"$PREFIX/bin:\$PATH\""
-    log_info ""
-    log_info "Then run: tsi update   # fetch latest package definitions"
-    log_info "         tsi install curl   # install a package"
-    log_info ""
+    if setup_path "$PREFIX/bin"; then
+        log_info "TSI installed successfully!"
+        if [ -n "$PATH_PROFILE" ]; then
+            log_info "Added $PREFIX/bin to PATH in $PATH_PROFILE."
+            log_info "Open a new terminal, then try:  tsi install curl"
+        else
+            log_info "Try:  tsi install curl"
+        fi
+    else
+        log_info "TSI installed successfully!"
+        log_info "Add it to your PATH:  export PATH=\"$PREFIX/bin:\$PATH\""
+        log_info "Then try:  tsi install curl"
+    fi
 }
 
 main "$@"
