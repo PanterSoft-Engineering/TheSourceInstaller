@@ -74,7 +74,16 @@ jobs:
           DOCKER_PLATFORM: ${{ matrix.docker }}
           IMAGE: ${{ matrix.image }}
         run: |
-          docker run --rm \
+          # On the runners' Linux 7.0 kernel, Docker's default seccomp profile
+          # blocks a syscall 32-bit glibc needs for DNS: getent/apt-get in a
+          # linux/386 Debian container fail with "Temporary failure resolving",
+          # while the same image unconfined, and musl (alpine) i386, resolve fine.
+          seccomp=""
+          if [ "$DOCKER_PLATFORM" = "linux/386" ]; then
+            seccomp="--security-opt seccomp=unconfined"
+          fi
+          # shellcheck disable=SC2086 # $seccomp is empty or two words on purpose
+          docker run --rm $seccomp \
             --platform "$DOCKER_PLATFORM" \
             -e TSI_BIN=/work/artifacts/tsi \
             -v "$PWD":/work:ro \
