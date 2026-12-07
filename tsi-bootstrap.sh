@@ -227,6 +227,44 @@ detect_arch() {
     echo "${OS}-${ARCH}"
 }
 
+# Verify a downloaded release binary against the release's SHA256SUMS.
+# Usage: verify_prebuilt FILE ASSET_NAME SUMS_URL
+# Returns 0 when the hash matches. Returns 1 (caller falls back to building from
+# source) when SHA256SUMS cannot be fetched, has no entry, or no hash tool exists.
+# A hash mismatch aborts the installer.
+verify_prebuilt() {
+    vp_file="$1"; vp_name="$2"; vp_url="$3"
+    if command_exists sha256sum; then
+        vp_tool="sha256sum"
+    elif command_exists shasum; then
+        vp_tool="shasum -a 256"
+    else
+        log_warn "No sha256sum or shasum found; refusing the unverified pre-built binary"
+        return 1
+    fi
+    rm -f SHA256SUMS
+    if ! download_file "$vp_url" "SHA256SUMS" 2>/dev/null; then
+        log_warn "Could not fetch SHA256SUMS; refusing the unverified pre-built binary"
+        rm -f SHA256SUMS
+        return 1
+    fi
+    # Lines look like "<hash>  <name>" or "<hash> *<name>" (binary mode marker).
+    vp_expected=$(awk -v n="$vp_name" '{ f=$2; sub(/^\*+/, "", f); if (f == n) { print tolower($1); exit } }' SHA256SUMS)
+    rm -f SHA256SUMS
+    if [ -z "$vp_expected" ]; then
+        log_warn "SHA256SUMS has no entry for $vp_name; refusing the unverified pre-built binary"
+        return 1
+    fi
+    vp_actual=$($vp_tool "$vp_file" | awk '{ print tolower($1) }')
+    if [ "$vp_actual" != "$vp_expected" ]; then
+        log_error "Checksum mismatch for $vp_name (expected $vp_expected, got $vp_actual)"
+        log_error "The download may be corrupt or tampered with. Aborting."
+        rm -f "$vp_file"
+        exit 1
+    fi
+    return 0
+}
+
 main() {
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -342,14 +380,19 @@ main() {
     TSI_BINARY=""
     PLATFORM=$(detect_arch)
     RELEASE_URL="https://github.com/PanterSoft/TheSourceInstaller/releases/latest/download/tsi-${PLATFORM}"
+    SUMS_URL="https://github.com/PanterSoft/TheSourceInstaller/releases/latest/download/SHA256SUMS"
 
     if [ -n "$PLATFORM" ] && [ "$PLATFORM" != "-" ]; then
         log_info "Trying pre-built binary for $PLATFORM..."
         if download_file "$RELEASE_URL" "tsi-binary" 2>/dev/null; then
-            chmod +x tsi-binary 2>/dev/null || true
-            if [ -x "tsi-binary" ]; then
-                TSI_BINARY="tsi-binary"
-                log_info "Using pre-built binary"
+            if verify_prebuilt "tsi-binary" "tsi-${PLATFORM}" "$SUMS_URL"; then
+                chmod +x tsi-binary 2>/dev/null || true
+                if [ -x "tsi-binary" ]; then
+                    TSI_BINARY="tsi-binary"
+                    log_info "Using pre-built binary (checksum verified)"
+                fi
+            else
+                rm -f tsi-binary
             fi
         fi
     fi

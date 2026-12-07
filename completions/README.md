@@ -75,6 +75,7 @@ autoload -U compinit && compinit
 - `tsi self-update --<TAB>` - Shows options: `--repo`, `--branch`, `--force`, `--prefix`
 - `tsi uninstall --prefix <TAB>` - Completes directory paths
 - `tsi doctor --prefix <TAB>` - Completes directory paths
+- `tsi doctor --report <TAB>` - Completes file paths
 
 ## How It Works
 

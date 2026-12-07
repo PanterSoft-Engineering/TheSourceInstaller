@@ -5,9 +5,67 @@ use console;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+static BUILD_LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Where the log of a failed build of `name` is kept: `<prefix>/logs/<name>.log`.
+/// The file exists only while the package's last build failed.
+pub fn log_path(prefix: &Path, name: &str) -> PathBuf {
+    prefix.join("logs").join(format!("{}.log", name))
+}
+
+/// Start capturing failed-step output for a build into `path` (best effort).
+pub fn begin_log(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::remove_file(path);
+    if let Ok(mut g) = BUILD_LOG.lock() {
+        *g = Some(path.to_path_buf());
+    }
+}
+
+/// Finish the build log: a successful build removes it, a failed one keeps it.
+pub fn end_log(path: &Path, error: Option<&anyhow::Error>) {
+    if let Ok(mut g) = BUILD_LOG.lock() {
+        *g = None;
+    }
+    match error {
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+        Some(e) => append_log(path, &format!("\nBuild failed: {:#}\n", e)),
+    }
+}
+
+fn append_log(path: &Path, text: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = f.write_all(text.as_bytes());
+    }
+}
+
+fn log_step_output(step: &str, stdout: &[u8], stderr_lines: &[String]) {
+    let path = match BUILD_LOG.lock() {
+        Ok(g) => g.clone(),
+        Err(_) => None,
+    };
+    if let Some(path) = path {
+        let mut text = format!("=== step failed: {} ===\n", step);
+        text.push_str(&String::from_utf8_lossy(stdout));
+        for l in stderr_lines {
+            text.push_str(l);
+            text.push('\n');
+        }
+        append_log(&path, &text);
+    }
+}
 
 pub fn build(
     pkg: &Package,
@@ -519,6 +577,7 @@ fn run_cmd(
 
     if !status.success() {
         let mut h = io::stderr().lock();
+        log_step_output(step_name, &stdout_buf, &stderr_lines);
         let _ = h.write_all(&stdout_buf);
         for line in &stderr_lines {
             let _ = writeln!(h, "{}", line);

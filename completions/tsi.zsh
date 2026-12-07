@@ -27,7 +27,9 @@ _tsi() {
         command)
             local commands=(
                 "install:Install a package"
+                "lock:Write a lock file of installed packages"
                 "uninstall:Remove an installed package"
+                "rollback:Restore the previous version of a package"
                 "upgrade:Upgrade installed packages"
                 "list:List installed packages"
                 "search:Search available packages"
@@ -50,13 +52,24 @@ _tsi() {
                         "--force[Force reinstall]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "--verbose[Show full build output]" \
+                        "--locked[Install from a lock file]::lock file:_files" \
                         "*:package:->packages"
+                    ;;
+                lock)
+                    _arguments \
+                        "--output[Lock file to write]:file:_files" \
+                        "--prefix[Installation prefix]:directory:_files -/"
                     ;;
                 uninstall)
                     _arguments \
                         "--force[Remove even if other installed packages depend on it]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "*:package:->installed_packages"
+                    ;;
+                rollback)
+                    _arguments \
+                        "--prefix[Installation prefix]:directory:_files -/" \
+                        "1:package:->installed_packages"
                     ;;
                 upgrade)
                     _arguments \
@@ -97,7 +110,12 @@ _tsi() {
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "--verbose[Show full build output]"
                     ;;
-                doctor|ui)
+                doctor)
+                    _arguments \
+                        "--prefix[Installation prefix]:directory:_files -/" \
+                        "--report[Write a support report file]::file:_files"
+                    ;;
+                ui)
                     _arguments \
                         "--prefix[Installation prefix]:directory:_files -/"
                     ;;
@@ -151,7 +169,7 @@ _tsi() {
                 fi
             fi
             ;;
-        uninstall|upgrade)
+        uninstall|upgrade|rollback)
             if [[ $state == installed_packages ]]; then
                 local installed=($(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null))
                 (( ${#installed[@]} > 0 )) && _describe 'installed package' installed

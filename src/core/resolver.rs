@@ -78,6 +78,7 @@ pub fn get_build_order(packages: &[Package]) -> Vec<Package> {
             .chain(pkg.build_dependencies.iter())
             .filter(|d| **d != pkg.name && name_to_pkg.contains_key(*d))
             .collect();
+        // infallible: every pkg.name is a key of in_degree (built from the same slice)
         *in_degree.get_mut(&pkg.name).unwrap() += deps.len();
     }
 

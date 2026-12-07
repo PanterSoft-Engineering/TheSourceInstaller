@@ -47,6 +47,7 @@ tsi install <package-name>@<version> [options]
 - `--force` - Force reinstall even if already installed
 - `--prefix PATH` - Installation prefix
 - `--verbose` - Show full build output (default: compact, one line per step like Homebrew)
+- `--locked [PATH]` - Install exactly the versions in a lock file (default: `./tsi.lock`); see [Lock](#lock)
 
 **Examples:**
 
@@ -55,6 +56,38 @@ tsi install zlib
 tsi install curl@8.7.1
 tsi install --prefix /opt/tsi cmake
 tsi install --verbose curl   # full configure/make output
+tsi install --locked         # reproduce the installs recorded in ./tsi.lock
+```
+
+With `--locked`, no package names are given. Each lock entry's `url` and `sha256` are
+compared with the current package definition before anything is built. If any entry
+mismatches, or its definition or version is missing, all mismatches are listed and the
+command fails without building. Entries already installed at the locked version are
+skipped; the rest are installed in dependency order. Entries without a `sha256` produce
+a warning.
+
+### Lock
+
+Write a lock file describing every installed package.
+
+```bash
+tsi lock [--output PATH] [--prefix PATH]
+```
+
+**Options:**
+
+- `--output PATH` - Where to write the lock file (default: `./tsi.lock`)
+- `--prefix PATH` - Installation prefix
+
+The file is TOML with a header (`lock_version = 1`, `tsi_version`) and one `[[package]]`
+table per package, sorted by name so it diffs cleanly. Each entry has `name`, `version`,
+`source_type`, `url`, `rev` (git sources: commit, tag or branch), `sha256` (when the
+definition has one) and `dependencies`. Source data comes from the package definition
+of the installed version.
+
+```bash
+tsi lock
+tsi lock --output ci/tsi.lock
 ```
 
 ### Uninstall
@@ -85,6 +118,31 @@ tsi uninstall --force zlib     # even though curl needs it
 Exits non-zero if any named package was refused or failed, so scripts can't mistake a
 partial uninstall for a clean one. Packages that were simply not installed are a warning,
 not a failure.
+
+### Rollback
+
+Restore the previously installed version of a package after an upgrade.
+
+```bash
+tsi rollback <package> [options]
+```
+
+`tsi upgrade` keeps the files of the version it replaced (unlinked) instead of deleting
+them. Rollback unlinks the current version and links the previous one; the version you
+rolled back from becomes the new previous, so running it twice undoes itself. Only one
+previous version is kept: a further upgrade deletes the oldest. `tsi uninstall` removes
+both. Errors if the package has no previous version.
+
+**Options:**
+
+- `--prefix PATH` - Installation prefix
+
+**Examples:**
+
+```bash
+tsi upgrade curl
+tsi rollback curl
+```
 
 ### Remove
 
@@ -268,12 +326,17 @@ tsi doctor [options]
 **Options:**
 
 - `--prefix PATH` - Installation prefix
+- `--report [PATH]` - Write a support report to PATH (default `./tsi-report-<timestamp>.txt`) and print its path
 
 **Examples:**
 
 ```bash
 tsi doctor
+tsi doctor --report
+tsi doctor --report ~/tsi-report.txt
 ```
+
+The report contains the TSI version, OS/architecture, prefix, config, the check results above, installed packages with versions, and the last 200 lines of the build log of each package whose last build failed (kept in `<prefix>/logs/<package>.log`, removed again after a successful build). Your home directory is replaced by `~` and URL credentials (`user:pass@`) are removed, but please skim it before sharing.
 
 Doctor checks for:
 

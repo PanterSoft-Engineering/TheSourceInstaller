@@ -18,6 +18,20 @@ tsi install <package-name> --prefix /opt/tsi
 tsi install <package-name> --force
 ```
 
+### Reproducible Installs
+
+```bash
+# Record the installed packages (writes ./tsi.lock)
+tsi lock
+
+# On another machine: install exactly those versions
+tsi install --locked
+tsi install --locked path/to/tsi.lock
+```
+
+`--locked` checks each entry's url and sha256 against the current package definitions
+and fails before building anything if they differ.
+
 ### List and Info
 
 ```bash

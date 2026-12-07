@@ -3,6 +3,7 @@
 pub mod bootstrap;
 pub mod config;
 pub mod database;
+pub mod lockfile;
 pub mod package;
 pub mod registry;
 pub mod resolver;

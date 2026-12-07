@@ -30,7 +30,7 @@ tsi ui                # browse and manage packages interactively
 
 ## Why TSI
 
-- **Runs anywhere:** Linux (any distro), macOS and Windows, as one static binary.
+- **One static binary:** package builds are tested on Linux x86_64 and macOS arm64 ([status](tsi-packages/PACKAGES_STATUS.md)); other Unix-likes are expected to work but untested; Windows is experimental.
 - **Everything from source:** any version, built into its own prefix, never touching the system.
 - **Nothing to set up:** downloads and unpacking are built in; you only need a C compiler and `make`.
 

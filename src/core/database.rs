@@ -5,6 +5,13 @@ use std::path::Path;
 
 const SCHEMA_VERSION: u32 = 1;
 
+/// The one older version kept on disk after an upgrade so `tsi rollback` can restore it.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PreviousVersion {
+    pub version: String,
+    pub install_path: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct InstalledPackage {
     pub name: String,
@@ -13,6 +20,9 @@ pub struct InstalledPackage {
     pub installed_at: i64,
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Older databases have no such field; it loads as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousVersion>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -94,6 +104,7 @@ impl Database {
                 install_path: install_path.to_string_lossy().to_string(),
                 installed_at,
                 dependencies: deps.to_vec(),
+                previous: None,
             });
         }
         self.save()
@@ -107,6 +118,17 @@ impl Database {
         } else {
             Ok(false)
         }
+    }
+
+    /// Sets (or clears) the kept previous version of an installed package.
+    pub fn set_previous(&mut self, name: &str, previous: Option<PreviousVersion>) -> Result<()> {
+        let pkg = self
+            .packages
+            .iter_mut()
+            .find(|p| p.name == name)
+            .with_context(|| format!("{} is not installed", name))?;
+        pkg.previous = previous;
+        self.save()
     }
 
     pub fn get(&self, name: &str) -> Option<&InstalledPackage> {
