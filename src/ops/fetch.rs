@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
+use std::time::Duration;
 
 /// Fetches package sources (archive, git, or local) into dest_dir and returns the source tree path.
 pub fn fetch(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::path::PathBuf> {
@@ -156,6 +157,10 @@ fn user_agent() -> String {
     )
 }
 
+/// How long a download may deliver no data before the attempt is abandoned. Not a
+/// limit on the whole download: large sources on slow links take far longer.
+const STALL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+
 /// Downloads to `<dest>.part` and renames onto `dest` only once the body was read
 /// completely, so a file at `dest` is always a complete download.
 pub fn download_file(url: &str, dest: &Path) -> Result<()> {
@@ -174,7 +179,10 @@ pub fn download_file(url: &str, dest: &Path) -> Result<()> {
 }
 
 fn download_to(url: &str, dest: &Path) -> Result<()> {
-    let agent = ureq::AgentBuilder::new().user_agent(&user_agent()).build();
+    let agent = ureq::AgentBuilder::new()
+        .user_agent(&user_agent())
+        .timeout_read(STALL_TIMEOUT)
+        .build();
     let response = agent.get(url).call().map_err(|e| {
         let permanent = matches!(&e, ureq::Error::Status(code, _) if !retryable_status(*code));
         let err = anyhow::anyhow!("Download failed: {}", e);
@@ -776,6 +784,30 @@ mod tests {
         assert!(download_file(&format!("http://127.0.0.1:{port}/x"), &dest).is_err());
         assert!(!dest.exists());
         assert!(!dir.path().join("p-1.tar.gz.part").exists());
+    }
+
+    #[test]
+    fn stalled_download_gives_up() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let _ = std::io::Read::read(&mut s, &mut req);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort");
+            // Keep the connection open and silent until the client has given up.
+            let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let start = std::time::Instant::now();
+        assert!(download_file(&format!("http://127.0.0.1:{port}/x"), &dest).is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!dest.exists());
+        drop(release);
+        server.join().unwrap();
     }
 
     #[test]
