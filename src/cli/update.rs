@@ -185,7 +185,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
             }
         }
         if tmp.exists() {
-            let status = std::process::Command::new("git")
+            let status = crate::ops::fetch::network_git()
                 .args(["pull"])
                 .current_dir(&tmp)
                 .status()?;
@@ -194,7 +194,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
             }
         }
         if !tmp.exists() {
-            let status = std::process::Command::new("git")
+            let status = crate::ops::fetch::network_git()
                 .args(["clone", "--depth", "1", repo])
                 .arg(&tmp)
                 .status()?;

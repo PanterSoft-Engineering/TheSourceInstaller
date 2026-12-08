@@ -442,7 +442,7 @@ fn fetch_git(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::path::P
 /// `git` for a command that talks to a server: over HTTP(S) it aborts once the
 /// transfer stays under 1 byte/s for `STALL_TIMEOUT`, where git would otherwise
 /// wait forever. Values the user already set win.
-fn network_git() -> std::process::Command {
+pub(crate) fn network_git() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     for (key, value) in [
         ("GIT_HTTP_LOW_SPEED_LIMIT", 1),
