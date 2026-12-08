@@ -39,6 +39,29 @@ fn copy_package_jsons(from_dir: &Path, packages_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Copies the `patches/` directory that sits beside a repository's `packages/`
+/// into the prefix, where a definition's relative patch path is looked up.
+fn copy_patches(src_packages: &Path, prefix: &Path) -> Result<()> {
+    let Ok(src_packages) = src_packages.canonicalize() else {
+        return Ok(());
+    };
+    let Some(from) = src_packages.parent().map(|p| p.join("patches")) else {
+        return Ok(());
+    };
+    let to = prefix.join("patches");
+    if !from.is_dir() || same_dir(&from, &to) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&to).context("Create patches dir")?;
+    for entry in std::fs::read_dir(&from).context("Read patches dir")? {
+        let path = entry?.path();
+        if let (true, Some(name)) = (path.is_file(), path.file_name()) {
+            std::fs::copy(&path, to.join(name)).context("Copy patch file")?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether two paths name the same directory, following symlinks and `..`.
 /// Falls back to a plain comparison when either path cannot be canonicalized.
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -138,6 +161,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
             return Err(anyhow::anyhow!("Local path is not a directory: {}", local));
         }
         copy_package_jsons(&src, &packages_dir)?;
+        copy_patches(&src, &prefix)?;
         ui::output::detail("Package definitions updated");
         return Ok(());
     }
@@ -186,6 +210,7 @@ pub fn run(args: UpdateArgs) -> Result<()> {
 
     if src_packages.exists() {
         copy_package_jsons(&src_packages, &packages_dir)?;
+        copy_patches(&src_packages, &prefix)?;
     }
     ui::output::detail("Package definitions updated");
     Ok(())

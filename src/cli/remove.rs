@@ -19,6 +19,7 @@ pub struct RemoveArgs {
 /// nothing else, so a prefix that holds other files keeps them.
 const TSI_DIRS: &[&str] = &[
     "packages",
+    "patches",
     "sources",
     "build",
     "db",
