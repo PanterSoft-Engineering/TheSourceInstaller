@@ -3,7 +3,7 @@
 PREFIX ?= $(HOME)/.tsi
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 
-.PHONY: help test check build clean install uninstall lint fmt deps dev run dev-packages validate
+.PHONY: help test check build clean install uninstall lint fmt deps dev run dev-packages validate validate-local
 
 help:
 	@echo "TSI Makefile"
@@ -17,6 +17,7 @@ help:
 	@echo "  test          - Run tests"
 	@echo "  check         - Everything CI checks: fmt + clippy + tests"
 	@echo "  validate      - Smoke-test named packages in Linux containers (PKGS=\"a b\")"
+	@echo "  validate-local - Build the packages your tsi-packages branch changes on this machine"
 	@echo "  lint          - Run clippy"
 	@echo "  fmt           - Check code formatting"
 	@echo "  clean         - Clean build artifacts"
@@ -74,6 +75,13 @@ PKGS ?=
 validate:
 	@if [ -z "$(PKGS)" ]; then 		echo "Name the package(s) to smoke-test, e.g.:"; 		echo "    make validate PKGS=\"zlib bzip2\""; 		echo ""; 		echo "Full-catalogue runs belong in CI (validate-all-packages.yml),"; 		echo "not here — they take hours and tens of GB per architecture."; 		exit 2; 	fi
 	./docker/validate-packages.sh $(PKGS)
+
+# Same idea without docker, on this machine's OS: the only local way to test
+# macOS. Set TSI_PACKAGES to test another tsi-packages checkout.
+TSI_PACKAGES ?= tsi-packages
+validate-local: build
+	@test -x $(TSI_PACKAGES)/scripts/test-changed-local.sh || (echo "$(TSI_PACKAGES) has no scripts/test-changed-local.sh; update tsi-packages"; exit 1)
+	TSI="$(CURDIR)/target/release/tsi" $(TSI_PACKAGES)/scripts/test-changed-local.sh
 
 lint:
 	@echo "Running clippy..."
