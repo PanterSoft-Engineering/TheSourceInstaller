@@ -811,6 +811,42 @@ mod tests {
     }
 
     #[test]
+    fn server_that_never_answers_gives_up() {
+        // Bound but never accepted: the connection opens, no response ever comes.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let start = std::time::Instant::now();
+        assert!(download_file(&format!("http://127.0.0.1:{port}/x"), &dest).is_err());
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn stalled_download_is_retried_and_completes() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for (attempt, stream) in listener.incoming().take(2).enumerate() {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 1024];
+                let _ = std::io::Read::read(&mut s, &mut req);
+                let body = if attempt == 0 { "he" } else { "hello" };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{body}");
+                // Keep the stalled connection open instead of closing it.
+                open.push(s);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        download_file_with_retry(&format!("http://127.0.0.1:{port}/x"), &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "hello");
+    }
+
+    #[test]
     fn failed_git_checkout_leaves_no_clone_behind() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");
