@@ -439,8 +439,24 @@ fn fetch_git(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::path::P
     Ok(clone_dir)
 }
 
+/// `git` for a command that talks to a server: over HTTP(S) it aborts once the
+/// transfer stays under 1 byte/s for `STALL_TIMEOUT`, where git would otherwise
+/// wait forever. Values the user already set win.
+fn network_git() -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    for (key, value) in [
+        ("GIT_HTTP_LOW_SPEED_LIMIT", 1),
+        ("GIT_HTTP_LOW_SPEED_TIME", STALL_TIMEOUT.as_secs()),
+    ] {
+        if std::env::var_os(key).is_none() {
+            cmd.env(key, value.to_string());
+        }
+    }
+    cmd
+}
+
 fn update_submodules(dir: &Path) -> Result<()> {
-    let status = std::process::Command::new("git")
+    let status = network_git()
         .args(["submodule", "update", "--init", "--recursive"])
         .current_dir(dir)
         .status()
@@ -452,7 +468,7 @@ fn update_submodules(dir: &Path) -> Result<()> {
 }
 
 fn clone_into(pkg: &Package, url: &str, clone_dir: &Path) -> Result<()> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = network_git();
     cmd.arg("clone");
     // Use a shallow clone when no specific commit is pinned — safe for branch/tag fetches
     // and significantly faster for large repositories.
@@ -844,6 +860,26 @@ mod tests {
         let dest = dir.path().join("p-1.tar.gz");
         download_file_with_retry(&format!("http://127.0.0.1:{port}/x"), &dest).unwrap();
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "hello");
+    }
+
+    #[test]
+    fn stalled_git_clone_gives_up() {
+        // Bound but never accepted: the connection opens, no response ever comes.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let json = format!(
+            r#"{{"name":"p","version":"1.0","source":{{"type":"git","url":"http://127.0.0.1:{port}/r.git"}}}}"#
+        );
+        let pkg = crate::core::package::parse_package_file(&json).unwrap()[0].clone();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("sources");
+        std::fs::create_dir_all(&dest).unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        let target = dest.clone();
+        std::thread::spawn(move || done.send(fetch(&pkg, &target, false).is_err()));
+        let failed = result.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(failed, Ok(true), "clone did not give up");
+        assert!(!dest.join("p-1.0").exists());
     }
 
     #[test]
