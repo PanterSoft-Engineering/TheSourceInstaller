@@ -95,8 +95,10 @@ pub fn build(
         let patch_str = patch_path.to_string_lossy().to_string();
         // The fetched tree is cached, so after a failed build it is already
         // patched. A reverse dry run that succeeds means the patch is applied.
+        // `-f` matters: without it, Apple's patch answers "Ignore -R?" with yes and
+        // reports success on an unpatched tree.
         let already_applied = Command::new("patch")
-            .args(["-p1", "-R", "--dry-run", "-i", &patch_str])
+            .args(["-p1", "-R", "-f", "--dry-run", "-i", &patch_str])
             .current_dir(source_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
