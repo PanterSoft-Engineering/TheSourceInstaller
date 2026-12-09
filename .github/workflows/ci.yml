@@ -209,15 +209,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      # A self-hosted runner keeps the workspace of earlier jobs, where tsi-*
+      # also matches the checkout (tsi-packages/, tsi-bootstrap.sh). The
+      # binaries go into a folder of their own, emptied first.
+      - name: Empty dist
+        run: rm -rf dist && mkdir dist
+
       - name: Download all artifacts
         uses: actions/download-artifact@v7.0.0
         with:
           pattern: tsi-*
+          path: dist
           merge-multiple: true
 
       # tsi self-update and tsi-bootstrap.sh refuse a binary they can't verify.
       - name: Generate SHA256SUMS
         shell: bash
+        working-directory: dist
         run: |
           sha256sum tsi-* > SHA256SUMS
           cat SHA256SUMS
@@ -228,8 +236,8 @@ jobs:
           tag_name: v${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           files: |
-            tsi-*
-            SHA256SUMS
+            dist/tsi-*
+            dist/SHA256SUMS
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
