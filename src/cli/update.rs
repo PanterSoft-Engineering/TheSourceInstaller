@@ -223,25 +223,25 @@ mod tests {
     #[test]
     fn github_tarball_url_derivation() {
         assert_eq!(
-            github_tarball_url("https://github.com/PanterSoft/tsi-packages.git"),
+            github_tarball_url("https://github.com/PanterSoft-Engineering/tsi-packages.git"),
             Some(
-                "https://github.com/PanterSoft/tsi-packages/archive/refs/heads/main.tar.gz"
+                "https://github.com/PanterSoft-Engineering/tsi-packages/archive/refs/heads/main.tar.gz"
                     .to_string()
             )
         );
         // No .git suffix.
         assert_eq!(
-            github_tarball_url("https://github.com/PanterSoft/tsi-packages"),
+            github_tarball_url("https://github.com/PanterSoft-Engineering/tsi-packages"),
             Some(
-                "https://github.com/PanterSoft/tsi-packages/archive/refs/heads/main.tar.gz"
+                "https://github.com/PanterSoft-Engineering/tsi-packages/archive/refs/heads/main.tar.gz"
                     .to_string()
             )
         );
         // Trailing slash.
         assert_eq!(
-            github_tarball_url("https://github.com/PanterSoft/tsi-packages/"),
+            github_tarball_url("https://github.com/PanterSoft-Engineering/tsi-packages/"),
             Some(
-                "https://github.com/PanterSoft/tsi-packages/archive/refs/heads/main.tar.gz"
+                "https://github.com/PanterSoft-Engineering/tsi-packages/archive/refs/heads/main.tar.gz"
                     .to_string()
             )
         );

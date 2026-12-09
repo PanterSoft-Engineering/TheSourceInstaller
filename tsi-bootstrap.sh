@@ -8,7 +8,7 @@
 set -e
 
 PREFIX="${PREFIX:-$HOME/.tsi}"
-TSI_REPO="${TSI_REPO:-https://github.com/PanterSoft/TheSourceInstaller.git}"
+TSI_REPO="${TSI_REPO:-https://github.com/PanterSoft-Engineering/TheSourceInstaller.git}"
 TSI_BRANCH="${TSI_BRANCH:-main}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/tsi-install}"
 REPAIR_MODE="${REPAIR:-false}"
@@ -353,7 +353,7 @@ main() {
             fi
         else
             log_info "Downloading tarball..."
-            tarball_url="https://github.com/PanterSoft/TheSourceInstaller/archive/refs/heads/${TSI_BRANCH}.tar.gz"
+            tarball_url="https://github.com/PanterSoft-Engineering/TheSourceInstaller/archive/refs/heads/${TSI_BRANCH}.tar.gz"
             tarball="tsi-${TSI_BRANCH}.tar.gz"
             if ! download_file "$tarball_url" "$tarball"; then
                 log_error "Failed to download. Install git or check network."
@@ -379,8 +379,8 @@ main() {
 
     TSI_BINARY=""
     PLATFORM=$(detect_arch)
-    RELEASE_URL="https://github.com/PanterSoft/TheSourceInstaller/releases/latest/download/tsi-${PLATFORM}"
-    SUMS_URL="https://github.com/PanterSoft/TheSourceInstaller/releases/latest/download/SHA256SUMS"
+    RELEASE_URL="https://github.com/PanterSoft-Engineering/TheSourceInstaller/releases/latest/download/tsi-${PLATFORM}"
+    SUMS_URL="https://github.com/PanterSoft-Engineering/TheSourceInstaller/releases/latest/download/SHA256SUMS"
 
     if [ -n "$PLATFORM" ] && [ "$PLATFORM" != "-" ]; then
         log_info "Trying pre-built binary for $PLATFORM..."

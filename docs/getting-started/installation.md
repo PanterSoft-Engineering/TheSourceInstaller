@@ -3,7 +3,7 @@
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh
 ```
 
 That's all. Open a new terminal and `tsi` is ready. The installer:
@@ -29,13 +29,13 @@ them.
 
 ```bash
 # Install somewhere else
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --prefix /opt/tsi
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --prefix /opt/tsi
 
 # Leave your shell profile alone (then add $PREFIX/bin to PATH yourself)
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_NO_MODIFY_PATH=1 sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_NO_MODIFY_PATH=1 sh
 
 # Uninstall: removes ~/.tsi and the PATH line
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
 ```
 
 ## Platforms with pre-built binaries
@@ -55,7 +55,7 @@ Requires [Rust](https://rustup.rs/) toolchain:
 
 ```bash
 # Clone the repository
-git clone https://github.com/PanterSoft/TheSourceInstaller.git
+git clone https://github.com/PanterSoft-Engineering/TheSourceInstaller.git
 cd TheSourceInstaller
 
 # Build

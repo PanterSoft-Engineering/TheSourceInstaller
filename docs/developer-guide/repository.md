@@ -4,14 +4,14 @@ TSI uses a local package repository to store package definitions. The repository
 
 ## Development: In-tree package repository
 
-The official package repository ([PanterSoft/tsi-packages](https://github.com/PanterSoft/tsi-packages)) is included as a Git submodule at `tsi-packages/`. This lets you develop TSI and try package definitions without cloning the package repo separately.
+The official package repository ([PanterSoft-Engineering/tsi-packages](https://github.com/PanterSoft-Engineering/tsi-packages)) is included as a Git submodule at `tsi-packages/`. This lets you develop TSI and try package definitions without cloning the package repo separately.
 
 ### Clone with submodules
 
 First time clone (recommended):
 
 ```bash
-git clone --recurse-submodules https://github.com/PanterSoft/TheSourceInstaller.git
+git clone --recurse-submodules https://github.com/PanterSoft-Engineering/TheSourceInstaller.git
 ```
 
 If you already cloned without submodules:
@@ -71,7 +71,7 @@ tsi update
 ```
 
 This will:
-1. Clone or update the [TSI package repository](https://github.com/PanterSoft/tsi-packages) from GitHub
+1. Clone or update the [TSI package repository](https://github.com/PanterSoft-Engineering/tsi-packages) from GitHub
 2. Copy all `.json` files from the `packages/` directory
 3. Update your local repository at `~/.tsi/packages/`
 
@@ -108,7 +108,7 @@ tsi update --prefix /opt/tsi
 ### Official Package Repository
 
 The default package repository (used by `tsi update`) is separate from the TSI core repository:
-- **URL**: `https://github.com/PanterSoft/tsi-packages.git`
+- **URL**: `https://github.com/PanterSoft-Engineering/tsi-packages.git`
 - **Location**: `packages/` directory at repo root
 - **Packages**: Essential packages (pkg-config, zlib, openssl, cmake, curl, etc.)
 
@@ -171,7 +171,7 @@ vim ~/.tsi/packages/package-name.json
 **Solutions**:
 - Check internet connection
 - Ensure `git` is installed
-- Try updating manually: `git clone https://github.com/PanterSoft/tsi-packages.git ~/.tsi/tmp-repo-update`
+- Try updating manually: `git clone https://github.com/PanterSoft-Engineering/tsi-packages.git ~/.tsi/tmp-repo-update`
 
 ### No Packages Found
 
