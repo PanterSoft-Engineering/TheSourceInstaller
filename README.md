@@ -7,13 +7,13 @@
 <p align="center">
   Build any package from source, with its dependencies, on any system.<br>
   <a href="https://pantersoft.github.io/TheSourceInstaller/">Documentation</a> ·
-  <a href="https://github.com/PanterSoft/TheSourceInstaller/releases/latest">Releases</a>
+  <a href="https://github.com/PanterSoft-Engineering/TheSourceInstaller/releases/latest">Releases</a>
 </p>
 
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh
 ```
 
 Then open a new terminal. Run the same command again to update.

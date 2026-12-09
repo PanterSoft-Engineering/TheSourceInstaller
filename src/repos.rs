@@ -5,7 +5,7 @@
 pub const TSI_REPO: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// The official package definitions, fetched by `tsi update`.
-pub const PACKAGES_REPO: &str = "https://github.com/PanterSoft/tsi-packages.git";
+pub const PACKAGES_REPO: &str = "https://github.com/PanterSoft-Engineering/tsi-packages.git";
 
 /// `owner/name` of a GitHub repository URL (`https://github.com/owner/name[.git][/]`),
 /// or `None` for anything that is not a GitHub URL.
@@ -31,11 +31,11 @@ mod tests {
     fn tsi_repo_is_the_current_github_repository() {
         assert_eq!(
             github_slug(TSI_REPO).as_deref(),
-            Some("PanterSoft/TheSourceInstaller")
+            Some("PanterSoft-Engineering/TheSourceInstaller")
         );
         assert_eq!(
             github_slug(PACKAGES_REPO).as_deref(),
-            Some("PanterSoft/tsi-packages")
+            Some("PanterSoft-Engineering/tsi-packages")
         );
     }
 

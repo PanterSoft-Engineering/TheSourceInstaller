@@ -10,7 +10,7 @@ put before `curl`, they would only reach `curl`.
 ## Usage
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- [options]
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- [options]
 ```
 
 Or download and run locally:
@@ -26,7 +26,7 @@ Or download and run locally:
 Remove TSI completely from the system. Deletes the entire installation prefix (binary, completions, package database, installed packages, and all data).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
 ```
 
 **Custom prefix:**
@@ -43,7 +43,7 @@ curl -fsSL .../tsi-bootstrap.sh | sh -s -- --uninstall --prefix /opt/tsi
 Repair or update an existing TSI installation.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
 ```
 
 **What it does:**
@@ -63,13 +63,13 @@ curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/
 Install TSI to a custom location.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
 ```
 
 Or:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --prefix /opt/tsi
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --prefix /opt/tsi
 ```
 
 **Default:** `$HOME/.tsi`
@@ -84,7 +84,7 @@ curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/
 Show help message.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --help
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --help
 ```
 
 ## Environment Variables
@@ -96,15 +96,15 @@ You can also use environment variables to configure the installer:
 Installation prefix (same as `--prefix` option).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
 ```
 
 ### `TSI_REPO`
 
-Custom repository URL (default: `https://github.com/PanterSoft/TheSourceInstaller.git`).
+Custom repository URL (default: `https://github.com/PanterSoft-Engineering/TheSourceInstaller.git`).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_REPO=https://github.com/user/fork.git sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_REPO=https://github.com/user/fork.git sh
 ```
 
 ### `TSI_BRANCH`
@@ -112,7 +112,7 @@ curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/
 Branch to use from repository (default: `main`).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_BRANCH=develop sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_BRANCH=develop sh
 ```
 
 ### `UNINSTALL`
@@ -129,7 +129,7 @@ Set to `1`, `true`, or `yes` to keep the installer from editing your shell profi
 You then add `$PREFIX/bin` to PATH yourself.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_NO_MODIFY_PATH=1 sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_NO_MODIFY_PATH=1 sh
 ```
 
 ### `INSTALL_DIR`
@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/
 Temporary directory for downloading and building source (default: `$HOME/tsi-install`).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | INSTALL_DIR=/tmp/tsi-build sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | INSTALL_DIR=/tmp/tsi-build sh
 ```
 
 ## Examples
@@ -145,37 +145,37 @@ curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/
 ### Standard Installation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh
 ```
 
 ### Custom Prefix
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh
 ```
 
 ### Repair Existing Installation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
 ```
 
 ### Uninstall TSI
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
 ```
 
 ### Install from Fork
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_REPO=https://github.com/user/fork.git TSI_BRANCH=feature sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | TSI_REPO=https://github.com/user/fork.git TSI_BRANCH=feature sh
 ```
 
 ### Combine Options
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh -s -- --repair
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | PREFIX=/opt/tsi sh -s -- --repair
 ```
 
 ## PATH

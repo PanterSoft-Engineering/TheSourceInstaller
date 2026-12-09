@@ -17,7 +17,7 @@ the same explicitly.
 
 **One-line repair:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --repair
 ```
 
 **Local repair:**
@@ -70,17 +70,17 @@ You will be asked to confirm. This removes what TSI created in the prefix (binar
 If you installed via the bootstrap script, use it to remove TSI completely:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall
 ```
 
 **Custom prefix:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall --prefix /opt/tsi
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh -s -- --uninstall --prefix /opt/tsi
 ```
 
 **Non-interactive (no confirmation prompt):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | UNINSTALL=1 sh -s -- --uninstall --non-interactive
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | UNINSTALL=1 sh -s -- --uninstall --non-interactive
 ```
 
 This removes the entire installation directory (binary, completions, package database, installed packages, and all data), and the PATH line the installer added to your shell profile.
@@ -157,7 +157,7 @@ After uninstalling, you can reinstall TSI:
 
 ```bash
 # Reinstall
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh
 
 # If you used --all, you'll need to:
 # 1. Reinstall TSI

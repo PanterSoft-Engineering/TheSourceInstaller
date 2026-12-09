@@ -310,7 +310,7 @@ tsi self-update [options]
 
 **Options:**
 
-- `--repo URL` - Repository to update from (default: `https://github.com/PanterSoft/TheSourceInstaller`); used for the release check, the pre-built binary and the source build
+- `--repo URL` - Repository to update from (default: `https://github.com/PanterSoft-Engineering/TheSourceInstaller`); used for the release check, the pre-built binary and the source build
 - `--branch NAME` - Branch to build from source (default: `main`)
 - `--force` - Update even if the running version is the latest release
 - `--prefix PATH` - Installation prefix

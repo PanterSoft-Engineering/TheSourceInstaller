@@ -30,7 +30,7 @@ A distribution-independent source-based package manager that enables building pa
 ## Quick Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PanterSoft/TheSourceInstaller/main/tsi-bootstrap.sh | sh
+curl -fsSL https://raw.githubusercontent.com/PanterSoft-Engineering/TheSourceInstaller/main/tsi-bootstrap.sh | sh
 ```
 
 Open a new terminal and you're done. Run the same command again to update.
