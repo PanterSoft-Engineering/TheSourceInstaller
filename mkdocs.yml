@@ -1,6 +1,6 @@
 site_name: TSI Documentation
 site_description: The Source Installer - Distribution-independent source-based package manager
-site_url: https://pantersoft.github.io/TheSourceInstaller/
+site_url: https://pantersoft-engineering.github.io/TheSourceInstaller/
 repo_url: https://github.com/PanterSoft-Engineering/TheSourceInstaller
 repo_name: PanterSoft-Engineering/TheSourceInstaller
 edit_uri: edit/main/docs/

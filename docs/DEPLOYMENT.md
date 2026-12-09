@@ -17,7 +17,7 @@ To enable GitHub Pages for this repository:
 1. Go to **Settings** → **Pages**
 2. Under **Source**, select **GitHub Actions**
 3. The documentation will be available at:
-   - `https://pantersoft.github.io/TheSourceInstaller/`
+   - `https://pantersoft-engineering.github.io/TheSourceInstaller/`
 
 ## Local Development
 
