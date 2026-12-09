@@ -227,7 +227,7 @@ is replaced; releases without that file, or with a mismatching or missing entry,
 
 **Options:**
 
-- `--repo URL` - Git repository to build from when no pre-built binary exists (default: `https://github.com/PanterSoft/tsi.git`)
+- `--repo URL` - Git repository to build from when no pre-built binary exists (default: `https://github.com/PanterSoft-Engineering/TheSourceInstaller`)
 - `--branch NAME` - Branch to build from (default: `main`)
 - `--prefix PATH` - Installation prefix
 

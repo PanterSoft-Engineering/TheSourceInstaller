@@ -22,7 +22,9 @@ jobs:
   # cover alpine (musl) and, where published, debian (glibc).
   container-tests:
     name: E2E install (${{ matrix.distro }}, ${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
+    # ubuntu-latest legs run on the self-hosted Linux runner (it has Docker
+    # and qemu binfmt), except for fork pull requests; see ci.yml "Runners".
+    runs-on: ${{ (matrix.runner == 'ubuntu-latest' && !github.event.pull_request.head.repo.fork) && fromJSON('["self-hosted","Linux","X64"]') || matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +99,9 @@ jobs:
   # Cheap even under emulation, so it covers every Linux architecture.
   no-tools-test:
     name: Zero-dependency test (${{ matrix.distro }}, ${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
+    # ubuntu-latest legs run on the self-hosted Linux runner (it has Docker
+    # and qemu binfmt), except for fork pull requests; see ci.yml "Runners".
+    runs-on: ${{ (matrix.runner == 'ubuntu-latest' && !github.event.pull_request.head.repo.fork) && fromJSON('["self-hosted","Linux","X64"]') || matrix.runner }}
     strategy:
       fail-fast: false
       matrix:

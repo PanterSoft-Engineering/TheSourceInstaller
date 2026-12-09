@@ -6,7 +6,7 @@
 
 <p align="center">
   Build any package from source, with its dependencies, on any system.<br>
-  <a href="https://pantersoft.github.io/TheSourceInstaller/">Documentation</a> ·
+  <a href="https://pantersoft-engineering.github.io/TheSourceInstaller/">Documentation</a> ·
   <a href="https://github.com/PanterSoft-Engineering/TheSourceInstaller/releases/latest">Releases</a>
 </p>
 

@@ -95,7 +95,7 @@ Every color above is also in a machine-readable file,
 [`docs/assets/brand/tokens.json`](assets/brand/tokens.json), in the
 [W3C Design Tokens](https://tr.designtokens.org/format/) format. It's published with
 this site, so any tool can fetch it from
-`https://pantersoft.github.io/TheSourceInstaller/assets/brand/tokens.json`. A
+`https://pantersoft-engineering.github.io/TheSourceInstaller/assets/brand/tokens.json`. A
 future GUI (or a website, installer screen, or icon set) should start from it:
 
 - `brand.*` and `neutral.*` are the raw palette.
