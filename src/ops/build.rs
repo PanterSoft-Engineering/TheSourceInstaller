@@ -723,6 +723,27 @@ fn default_cppflags(include: &Path) -> String {
     }
 }
 
+/// CMake ignores CPPFLAGS; mirror it into CFLAGS/CXXFLAGS so prefix headers are
+/// found (leveldb -> snappy.h, grpc -> openssl headers). Later entries win, as
+/// they do for the child process: a package's own value follows TSI's default.
+fn mirror_cppflags(env: &mut Vec<(String, String)>) {
+    let cpp = env
+        .iter()
+        .rfind(|(k, _)| k == "CPPFLAGS")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    if cpp.is_empty() {
+        return;
+    }
+    for key in ["CFLAGS", "CXXFLAGS"] {
+        if let Some(e) = env.iter_mut().rfind(|(k, _)| k == key) {
+            e.1 = format!("{} {}", e.1, cpp);
+        } else {
+            env.push((key.to_string(), cpp.clone()));
+        }
+    }
+}
+
 fn build_cmake(
     pkg: &Package,
     source_dir: &Path,
@@ -733,22 +754,7 @@ fn build_cmake(
     verbose: bool,
 ) -> Result<()> {
     let mut env = env.to_vec();
-    // CMake ignores CPPFLAGS; mirror it into CFLAGS/CXXFLAGS so prefix headers are found
-    // (leveldb -> snappy.h, grpc -> openssl headers).
-    let cpp = env
-        .iter()
-        .find(|(k, _)| k == "CPPFLAGS")
-        .map(|(_, v)| v.clone())
-        .unwrap_or_default();
-    if !cpp.is_empty() {
-        for key in ["CFLAGS", "CXXFLAGS"] {
-            if let Some(e) = env.iter_mut().find(|(k, _)| k == key) {
-                e.1 = format!("{} {}", e.1, cpp);
-            } else {
-                env.push((key.to_string(), cpp.clone()));
-            }
-        }
-    }
+    mirror_cppflags(&mut env);
     let env_ref: &[(String, String)] = &env;
     let prefix = install_dir.to_string_lossy();
     let deps_prefix_str = deps_prefix.to_string_lossy();
@@ -1213,5 +1219,17 @@ mod tests {
         // No PREFIX= is appended here, unlike the make build system: configure
         // was already told where to install.
         assert!(autotools_make_args(&pkg_with_make_args("[]"), "/shared").is_empty());
+    }
+
+    #[test]
+    fn cmake_flags_follow_the_packages_own_cppflags() {
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut env = vec![pair("CPPFLAGS", "-I/p/include"), pair("CPPFLAGS", "")];
+        mirror_cppflags(&mut env);
+        assert!(!env.iter().any(|(k, _)| k == "CXXFLAGS"));
+
+        env.push(pair("CPPFLAGS", "-DOWN"));
+        mirror_cppflags(&mut env);
+        assert!(env.contains(&pair("CXXFLAGS", "-DOWN")));
     }
 }
