@@ -64,8 +64,10 @@ fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::pat
 
     let archive_path = dest_dir.join(cached_archive_name(&pkg.name, &pkg.version, url));
 
+    let urls = candidate_urls(url, &pkg.source.mirrors);
+
     if !archive_path.exists() || force {
-        download_file_with_retry(url, &archive_path)?;
+        download_from_any(&urls, &archive_path)?;
     }
 
     // Verify SHA-256 checksum if the package definition supplies one, whether the archive
@@ -77,7 +79,7 @@ fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::pat
         if actual != expected.to_lowercase() {
             // Remove the bad file and re-download once before giving up.
             let _ = std::fs::remove_file(&archive_path);
-            download_file_with_retry(url, &archive_path)?;
+            download_from_any(&urls, &archive_path)?;
             let actual = crate::util::sha256::sha256_file(&archive_path)
                 .context("Computing SHA-256 of re-downloaded archive")?;
             if actual != expected.to_lowercase() {
@@ -258,10 +260,48 @@ fn fetch_attempts() -> u32 {
         .unwrap_or(5)
 }
 
+/// The primary URL followed by its mirrors, without repeats.
+fn candidate_urls<'a>(url: &'a str, mirrors: &'a [String]) -> Vec<&'a str> {
+    let mut urls = vec![url];
+    for m in mirrors {
+        if !urls.contains(&m.as_str()) {
+            urls.push(m);
+        }
+    }
+    urls
+}
+
+/// Download from the first URL that works. With more than one candidate each
+/// gets at most two attempts, so a dead host costs seconds, not minutes; a
+/// refusal (404, 403) moves on to the next host too, since a mirror may lack
+/// the file. The error names every host tried.
+fn download_from_any(urls: &[&str], dest: &Path) -> Result<()> {
+    if let [only] = urls {
+        return download_file_with_retry(only, dest);
+    }
+    let mut failures = Vec::new();
+    for url in urls {
+        match download_attempts(url, dest, fetch_attempts().min(2)) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                log::warn!("Download from {} failed: {}. Trying the next host.", url, e);
+                failures.push(format!("{}: {}", url, e));
+            }
+        }
+    }
+    anyhow::bail!(
+        "Download failed from every host:\n  {}",
+        failures.join("\n  ")
+    )
+}
+
 /// Download `url` to `dest`, retrying transient failures with backoff
 /// (see `retry_delay_secs`). A refusal from the server fails at once.
 fn download_file_with_retry(url: &str, dest: &Path) -> Result<()> {
-    let max_attempts = fetch_attempts();
+    download_attempts(url, dest, fetch_attempts())
+}
+
+fn download_attempts(url: &str, dest: &Path, max_attempts: u32) -> Result<()> {
     for attempt in 0..max_attempts {
         match download_file(url, dest) {
             Ok(()) => return Ok(()),
@@ -800,6 +840,70 @@ mod tests {
         assert!(download_file(&format!("http://127.0.0.1:{port}/x"), &dest).is_err());
         assert!(!dest.exists());
         assert!(!dir.path().join("p-1.tar.gz.part").exists());
+    }
+
+    /// Serve `n` requests on a local port, each answered with `reply`.
+    fn serve(reply: &'static [u8], n: usize) -> u16 {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(n) {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 1024];
+                let _ = std::io::Read::read(&mut s, &mut req);
+                let _ = s.write_all(reply);
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn download_falls_over_to_a_working_mirror() {
+        let dead = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let good = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 1);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let a = format!("http://127.0.0.1:{dead}/x");
+        let b = format!("http://127.0.0.1:{good}/x");
+        download_from_any(&[a.as_str(), b.as_str()], &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn download_names_every_host_when_all_fail() {
+        let one = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let two = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let a = format!("http://127.0.0.1:{one}/x");
+        let b = format!("http://127.0.0.1:{two}/x");
+        let err = download_from_any(&[a.as_str(), b.as_str()], &dest).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains(&a) && msg.contains(&b), "{msg}");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn candidate_urls_put_the_primary_first_and_drop_repeats() {
+        let m = vec![
+            "https://b/x".to_string(),
+            "https://a/x".to_string(),
+            "https://b/x".to_string(),
+        ];
+        assert_eq!(
+            candidate_urls("https://a/x", &m),
+            vec!["https://a/x", "https://b/x"]
+        );
+        assert_eq!(candidate_urls("https://a/x", &[]), vec!["https://a/x"]);
+    }
+
+    #[test]
+    fn mirrors_are_read_from_the_definition() {
+        let json = r#"{"name":"p","version":"1.0","source":{"type":"tarball",
+            "url":"https://a/x.tar.gz","mirrors":["https://b/x.tar.gz"],"sha256":"00"}}"#;
+        let pkg = crate::core::package::parse_package_file(json).unwrap()[0].clone();
+        assert_eq!(pkg.source.mirrors, vec!["https://b/x.tar.gz"]);
     }
 
     #[test]
