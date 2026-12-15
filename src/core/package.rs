@@ -7,6 +7,10 @@ pub struct PackageSource {
     #[serde(rename = "type")]
     pub source_type: String,
     pub url: Option<String>,
+    /// Other hosts serving the same archive (same file, same `sha256`), tried in
+    /// order when `url` cannot be downloaded. Archive sources only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub commit: Option<String>,
