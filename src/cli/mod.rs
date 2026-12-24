@@ -1,11 +1,13 @@
 mod bootstrap;
 mod doctor;
+mod env;
 mod info;
 mod install;
 mod list;
 mod lock;
 mod remove;
 mod rollback;
+mod run;
 mod search;
 mod self_update;
 pub mod ui;
@@ -61,6 +63,10 @@ pub enum Commands {
     Search(search::SearchArgs),
     /// Show detailed package information
     Info(info::InfoArgs),
+    /// Print the variables that let your own builds use the installed packages
+    Env(env::EnvArgs),
+    /// Run a command with the installed packages available
+    Run(run::RunArgs),
     /// Fetch the latest package definitions
     Update(update::UpdateArgs),
     /// Update the TSI binary itself to the latest version
@@ -87,6 +93,8 @@ pub fn prefix_from_cli(cli: &Cli) -> Option<&str> {
         Commands::List(a) => a.prefix.as_deref(),
         Commands::Search(a) => a.prefix.as_deref(),
         Commands::Info(a) => a.prefix.as_deref(),
+        Commands::Env(a) => a.prefix.as_deref(),
+        Commands::Run(a) => a.prefix.as_deref(),
         Commands::Update(a) => a.prefix.as_deref(),
         Commands::SelfUpdate(a) => a.prefix.as_deref(),
         Commands::Doctor(a) => a.prefix.as_deref(),
@@ -111,6 +119,8 @@ pub fn run_with(cli: Cli) -> Result<()> {
         Commands::List(args) => list::run(args),
         Commands::Search(args) => search::run(args),
         Commands::Info(args) => info::run(args),
+        Commands::Env(args) => env::run(args),
+        Commands::Run(args) => run::run(args),
         Commands::Update(args) => update::run(args),
         Commands::SelfUpdate(args) => self_update::run(args),
         Commands::Doctor(args) => doctor::run(args),

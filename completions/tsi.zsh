@@ -2,17 +2,14 @@
 # Source this file or add to your fpath
 
 _tsi_versions() {
-    local repo_dir="$1" pkg_name="$2"
-    [[ -z "$repo_dir" || -z "$pkg_name" ]] && return
-    local versions=()
-    for f in "$repo_dir"/*.json; do
-        [[ -f "$f" ]] || continue
-        grep -q "\"name\"[[:space:]]*:[[:space:]]*\"${pkg_name}\"" "$f" 2>/dev/null || continue
-        local v
-        v=$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)".*/\1/')
-        [[ -n "$v" ]] && versions+=("$v")
-    done
-    (( ${#versions[@]} > 0 )) && echo "${versions[@]}"
+    local file="$1/$2.json"
+    [[ -n "$2" && -f "$file" ]] || return 0
+    grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' | tr '\n' ' '
+}
+
+# `tsi list` prints for people, on stderr; only --json goes to stdout.
+_tsi_installed() {
+    tsi list --json 2>/dev/null | sed -n 's/^ *"name": *"\([^"]*\)".*/\1/p'
 }
 
 _tsi() {
@@ -34,6 +31,8 @@ _tsi() {
                 "list:List installed packages"
                 "search:Search available packages"
                 "info:Show package information"
+                "env:Print variables for building against installed packages"
+                "run:Run a command with the installed packages available"
                 "update:Update package repository"
                 "self-update:Update the TSI binary itself"
                 "doctor:Check system health"
@@ -53,6 +52,7 @@ _tsi() {
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "--verbose[Show full build output]" \
                         "--locked[Install from a lock file]::lock file:_files" \
+                        "--dry-run[Show what would be built]" \
                         "*:package:->packages"
                     ;;
                 lock)
@@ -79,13 +79,25 @@ _tsi() {
                     ;;
                 search)
                     _arguments \
+                        "--json[Emit JSON (for scripts and CI)]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "1:query: "
                     ;;
                 info)
                     _arguments \
+                        "--json[Emit JSON (for scripts and CI)]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
                         "*:package:->packages"
+                    ;;
+                env)
+                    _arguments \
+                        "--json[Emit JSON (for scripts and CI)]" \
+                        "--prefix[Installation prefix]:directory:_files -/"
+                    ;;
+                run)
+                    _arguments \
+                        "--prefix[Installation prefix]:directory:_files -/" \
+                        "*::command:_normal"
                     ;;
                 update)
                     _arguments \
@@ -171,7 +183,7 @@ _tsi() {
             ;;
         uninstall|upgrade|rollback)
             if [[ $state == installed_packages ]]; then
-                local installed=($(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null))
+                local installed=($(_tsi_installed))
                 (( ${#installed[@]} > 0 )) && _describe 'installed package' installed
             fi
             ;;

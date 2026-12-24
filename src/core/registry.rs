@@ -57,6 +57,52 @@ impl Registry {
         }
     }
 
+    /// The error for a spec `get` has no answer to: says whether the name or only
+    /// the version is unknown, and what the user may have meant.
+    pub fn not_found(&self, spec: &str) -> anyhow::Error {
+        let (name, _) = parse_package_spec(spec);
+        if let Some(versions) = self.packages.get(&name) {
+            let shown: Vec<&str> = versions
+                .iter()
+                .take(5)
+                .map(|p| p.version.as_str())
+                .collect();
+            return anyhow::anyhow!(
+                "Package not found: {} (newest versions of {}: {}; all: tsi info {})",
+                spec,
+                name,
+                shown.join(", "),
+                name
+            );
+        }
+        let similar = self.similar_names(&name);
+        if similar.is_empty() {
+            anyhow::anyhow!("Package not found: {}", spec)
+        } else {
+            anyhow::anyhow!(
+                "Package not found: {}. Did you mean: {}?",
+                spec,
+                similar.join(", ")
+            )
+        }
+    }
+
+    /// Up to three package names close to `name`, best first.
+    fn similar_names(&self, name: &str) -> Vec<&str> {
+        let name = name.to_lowercase();
+        let limit = (name.chars().count() / 3).max(1);
+        let mut hits: Vec<(usize, &str)> = self
+            .packages
+            .keys()
+            .filter_map(|k| {
+                let distance = edit_distance(&name, &k.to_lowercase());
+                (distance <= limit).then_some((distance, k.as_str()))
+            })
+            .collect();
+        hits.sort();
+        hits.into_iter().take(3).map(|(_, k)| k).collect()
+    }
+
     pub fn get_versions(&self, name: &str) -> Option<&[Package]> {
         self.packages.get(name).map(|v| v.as_slice())
     }
@@ -86,6 +132,22 @@ impl Registry {
     pub fn count(&self) -> usize {
         self.packages.len()
     }
+}
+
+/// Levenshtein distance: single-character edits that turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let substitute = diagonal + usize::from(ca != *cb);
+            diagonal = row[j + 1];
+            row[j + 1] = substitute.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
 }
 
 fn semver_compare(a: &str, b: &str) -> std::cmp::Ordering {

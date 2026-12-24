@@ -689,7 +689,7 @@ fn build_jobs() -> usize {
 /// then fails to load: cjson's libcjson_utils could not find libcjson, its own
 /// sibling in the same package. Recording the prefix's shared lib directory
 /// makes what TSI builds runnable without LD_LIBRARY_PATH.
-fn default_ldflags(lib: &Path) -> String {
+pub(crate) fn default_ldflags(lib: &Path) -> String {
     if cfg!(windows) {
         // No RPATH concept; the loader uses PATH and the binary's directory.
         format!("-L{}", lib.display())

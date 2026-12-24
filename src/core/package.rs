@@ -17,6 +17,13 @@ pub struct PackageSource {
     pub sha256: Option<String>,
 }
 
+impl PackageSource {
+    /// An archive download whose content nothing vouches for.
+    pub fn is_unverified_download(&self) -> bool {
+        matches!(self.source_type.as_str(), "tarball" | "zip") && self.sha256.is_none()
+    }
+}
+
 /// Single version definition within a package.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PackageVersion {

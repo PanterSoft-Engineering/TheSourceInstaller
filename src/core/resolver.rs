@@ -43,7 +43,7 @@ fn resolve_recursive(
 
     let pkg = registry
         .get(spec)
-        .ok_or_else(|| anyhow!("Package not found: {}", spec))?
+        .ok_or_else(|| registry.not_found(spec))?
         .clone();
 
     for dep in pkg.dependencies.iter().chain(pkg.build_dependencies.iter()) {

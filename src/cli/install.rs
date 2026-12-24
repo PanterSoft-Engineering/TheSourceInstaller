@@ -1,11 +1,10 @@
-use crate::core::bootstrap;
 use crate::core::config::Config;
 use crate::core::database::Database;
 use crate::core::lockfile::{verify_entry, LockFile};
 use crate::core::package::Package;
 use crate::core::registry::Registry;
 use crate::core::resolver;
-use crate::ops::install as ops_install;
+use crate::ops::plan::{self, ExecuteOptions};
 use crate::ui;
 use anyhow::Result;
 use clap::Args;
@@ -31,6 +30,9 @@ pub struct InstallArgs {
         default_missing_value = "tsi.lock"
     )]
     pub locked: Option<PathBuf>,
+    /// Show what would be built, in order, and change nothing
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 struct Ctx<'a> {
@@ -43,7 +45,12 @@ struct Ctx<'a> {
 
 pub fn run(args: InstallArgs) -> Result<()> {
     let (prefix, packages_dir) = crate::cli::resolve_packages_dir(args.prefix.as_deref())?;
-    let _guard = crate::ops::install_lock::acquire_install_lock(&prefix)?;
+    // A dry run only reads, so it also works while another install is running.
+    let _guard = if args.dry_run {
+        None
+    } else {
+        Some(crate::ops::install_lock::acquire_install_lock(&prefix)?)
+    };
     let db_dir = prefix.join("db");
 
     let config = Config::load(&prefix);
@@ -54,6 +61,10 @@ pub fn run(args: InstallArgs) -> Result<()> {
         Some(path) => locked_specs(path, &registry, &db, args.force)?,
         None => args.packages.clone(),
     };
+
+    if args.dry_run {
+        return dry_run(&specs, &registry, &db, args.force);
+    }
 
     let ctx = Ctx {
         prefix: &prefix,
@@ -135,15 +146,7 @@ fn locked_specs(
         .iter()
         .filter_map(|e| registry.get(&e.spec()).cloned())
         .collect();
-    if let Some(bad) = defs.iter().find(|p| !p.supports_host()) {
-        anyhow::bail!(
-            "Unsupported on platform '{}-{}': {} (supported: {})",
-            crate::platform::os_name(),
-            crate::platform::arch_name(),
-            bad.name,
-            bad.platforms.join(", ")
-        );
-    }
+    plan::ensure_supported(&defs)?;
     if defs.is_empty() {
         ui::output::section("Everything in the lock file is already installed");
     }
@@ -182,24 +185,11 @@ fn install_spec(
         installed.remove(&root_name);
     }
 
-    let packages = resolver::resolve(ctx.registry, spec, &installed)?;
-    let order = resolver::get_build_order(&packages);
+    let order = plan::plan(ctx.registry, spec, &installed)?;
 
     if order.is_empty() {
         ui::output::section(format!("Nothing to install for {}", spec));
         return Ok(0);
-    }
-
-    // Fail before fetching anything: a platform-restricted package (or dep)
-    // would otherwise burn a full source build before erroring out.
-    if let Some(bad) = order.iter().find(|p| !p.supports_host()) {
-        anyhow::bail!(
-            "Unsupported on platform '{}-{}': {} (supported: {})",
-            crate::platform::os_name(),
-            crate::platform::arch_name(),
-            bad.name,
-            bad.platforms.join(", ")
-        );
     }
 
     ui::output::section(format!("Resolving dependencies for {}...", spec));
@@ -213,43 +203,63 @@ fn install_spec(
             .join(", ")
     ));
 
-    let mut count = 0usize;
-    for pkg in order.iter() {
-        let is_bootstrap_pkg = bootstrap::is_bootstrap_package(&pkg.name);
-        let bootstrap_complete = bootstrap::is_bootstrap_complete(db);
-        let isolated = ctx.config.strict_isolation && bootstrap_complete && !is_bootstrap_pkg;
-
-        let is_meta = pkg.build_system == "meta";
-        if is_meta {
-            // Nothing is fetched or built, so saying so beats printing
-            // "Fetching ... (git)" for a package that has no source at all.
-            ui::output::section(format!(
-                "Recording metapackage {} {}",
-                pkg.name, pkg.version
-            ));
-        } else {
-            ui::output::section(format!("Fetching {}-{}", pkg.name, pkg.version));
-            let url = pkg.source.url.as_deref().unwrap_or("(git)");
-            ui::output::detail(url);
-
-            ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
-        }
-        ops_install::install_package(pkg, ctx.prefix, db, ctx.force, isolated, ctx.verbose)?;
-        if !is_meta {
-            ui::output::section(format!(
-                "Linking {} {} into {}",
-                pkg.name,
-                pkg.version,
-                ctx.prefix.display()
-            ));
-        }
-        count += 1;
-        *last_pkg = Some((pkg.name.clone(), pkg.version.clone()));
+    plan::execute(
+        &order,
+        db,
+        &ExecuteOptions {
+            prefix: ctx.prefix,
+            config: ctx.config,
+            force: ctx.force,
+            verbose: ctx.verbose,
+        },
+    )?;
+    if let Some(p) = order.last() {
+        *last_pkg = Some((p.name.clone(), p.version.clone()));
     }
     if let Some(old_path) = replace_old {
         crate::ops::uninstall::remove_old_install(&old_path, ctx.prefix)?;
+        let stale = plan::runtime_dependents(&root_name, db, ctx.registry);
+        plan::warn_stale_dependents(&root_name, &stale);
     }
-    Ok(count)
+    Ok(order.len())
+}
+
+/// Prints the packages the given specs would build. Later specs see the earlier
+/// ones as installed, exactly as a real run would.
+fn dry_run(specs: &[String], registry: &Registry, db: &Database, force: bool) -> Result<()> {
+    let mut installed = db.installed_set();
+    let mut total = 0usize;
+    for spec in specs {
+        let (name, version) = crate::core::package::parse_package_spec(spec);
+        let old = db.get(&name).map(|i| i.version.as_str());
+        if force || old.is_some_and(|old| replaces_installed(version.as_deref(), old)) {
+            installed.remove(&name);
+        }
+        for pkg in plan::plan(registry, spec, &installed)? {
+            if total == 0 {
+                ui::output::section("Would build, in this order:");
+            }
+            let mut notes = Vec::new();
+            if let Some(old) = db.get(&pkg.name) {
+                notes.push(format!("replaces {}", old.version));
+            }
+            if pkg.source.is_unverified_download() {
+                notes.push("no checksum".to_string());
+            }
+            let notes = if notes.is_empty() {
+                String::new()
+            } else {
+                format!("  ({})", notes.join(", "))
+            };
+            println!("{}{}", pkg.spec(), notes);
+            installed.insert(pkg.name);
+            total += 1;
+        }
+    }
+    if total == 0 {
+        ui::output::section("Nothing to install");
+    }
+    Ok(())
 }
 
 /// True when the spec names an explicit version that differs from the installed one.

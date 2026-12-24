@@ -468,17 +468,18 @@ main() {
 
     PATH_PROFILE=""
     log_info ""
-    if setup_path "$PREFIX/bin"; then
+    # Two directories: the programs tsi installs, and tsi itself.
+    if setup_path "$PREFIX/install/bin" && setup_path "$PREFIX/bin"; then
         log_info "TSI installed successfully!"
         if [ -n "$PATH_PROFILE" ]; then
-            log_info "Added $PREFIX/bin to PATH in $PATH_PROFILE."
+            log_info "Added $PREFIX/bin and $PREFIX/install/bin to PATH in $PATH_PROFILE."
             log_info "Open a new terminal, then try:  tsi install curl"
         else
             log_info "Try:  tsi install curl"
         fi
     else
         log_info "TSI installed successfully!"
-        log_info "Add it to your PATH:  export PATH=\"$PREFIX/bin:\$PATH\""
+        log_info "Add it to your PATH:  export PATH=\"$PREFIX/bin:$PREFIX/install/bin:\$PATH\""
         log_info "Then try:  tsi install curl"
     fi
 }

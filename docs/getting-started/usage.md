@@ -134,7 +134,7 @@ tsi info git
 
 ## Environment Variables
 
-TSI automatically sets up environment variables for installed packages:
+While TSI builds a package, it sets these variables so the build finds its dependencies:
 
 - `PATH`: Includes `~/.tsi/install/bin` (or `%USERPROFILE%\.tsi\install\bin` on Windows)
 - `PKG_CONFIG_PATH`: Includes `~/.tsi/install/lib/pkgconfig`
@@ -142,7 +142,7 @@ TSI automatically sets up environment variables for installed packages:
 - `CPPFLAGS`: Includes `-I~/.tsi/install/include`
 - `LDFLAGS`: Includes `-L~/.tsi/install/lib`
 
-These are set automatically when you use TSI commands.
+For your own builds, see [Using Installed Packages](../user-guide/using-installed-packages.md).
 
 ## Custom Installation Prefix
 

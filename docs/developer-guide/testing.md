@@ -16,6 +16,7 @@ Docker e2e matrix instead (see below).
 |------|--------|
 | `tests/cli_help.rs` | `--help`/`--version` and every subcommand's help |
 | `tests/cli_scenarios.rs` | End-to-end binary runs against a throwaway `--prefix` |
+| `tests/developer_workflow.rs` | Dry run, `env`/`run`, upgrade order, completions, installer PATH |
 | `tests/database.rs` | Installed-package database: persistence, reverse deps, corruption |
 | `tests/registry.rs` | Loading definitions, version selection, malformed files, search |
 | `tests/resolver.rs` | Dependency resolution and topological build order |
