@@ -1,0 +1,27 @@
+name: A package does not build or work
+description: An install fails, or the installed program does not run
+body:
+  - type: input
+    id: package
+    attributes:
+      label: Package and version
+      placeholder: curl@8.7.1
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command you ran, and the last lines it printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: >-
+        Run `tsi doctor --report` and drop the file here. It holds your system, the installed
+        packages and the failed build's log. Please skim it before you share it.
+    validations:
+      required: true

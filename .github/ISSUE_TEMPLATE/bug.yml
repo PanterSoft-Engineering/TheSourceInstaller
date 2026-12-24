@@ -1,0 +1,16 @@
+name: Bug in tsi itself
+description: A command does the wrong thing
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What you ran, what happened, what you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: Output of `tsi --version`, and your OS and CPU.
+    validations:
+      required: true
