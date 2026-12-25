@@ -31,7 +31,7 @@ Ordered by how early it stops a new user.
 
 | # | Problem | State |
 | --- | --- | --- |
-| 1 | The license is contradictory: `LICENSE` is PolyForm Noncommercial, the README and `Cargo.toml` say MIT. Under the first, a developer cannot use TSI at work. | Open: owner decision |
+| 1 | The license was contradictory: `LICENSE` was PolyForm Noncommercial, the README and `Cargo.toml` said MIT | Fixed: MIT everywhere (owner decision, 2026-12-25) |
 | 2 | After the documented install, `tsi install curl` left `curl` off the PATH | Fixed |
 | 3 | No supported way to use an installed library in your own project | Fixed: `tsi env`, `tsi run` |
 | 4 | No way to see what an install will build before it starts | Fixed: `tsi install --dry-run` |
@@ -65,7 +65,7 @@ hook into `execute` once.
 
 | Milestone | Contents | Done when |
 | --- | --- | --- |
-| 1. Trustworthy | License settled, checksums for all versions, Intel macOS repaired | No unverified archive in the catalogue; at least 95 % of supported packages build on all four tested platforms |
+| 1. Trustworthy | Checksums for all versions, Intel macOS repaired | No unverified archive in the catalogue; at least 95 % of supported packages build on all four tested platforms |
 | 2. Fast | Build identity, binary cache | A second machine installs `curl` without compiling |
 | 3. Per project | Project file, project lock file | Two projects on one machine use different OpenSSL versions |
 | 4. Known | Missing developer tools added, comparison page, announcement to Intel Mac and HPC users | First package contributed from outside |
