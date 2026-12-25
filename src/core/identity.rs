@@ -23,7 +23,7 @@ const RECIPE: u32 = 2;
 /// Variables of the user's environment that change what a build produces. TSI
 /// passes them on, so a build made with them must not pass for one without.
 /// CPPFLAGS, LDFLAGS and the search paths TSI sets itself are not among them.
-const INHERITED: [&str; 65] = [
+const INHERITED: [&str; 67] = [
     "AR",
     "AS",
     "CARGO_ENCODED_RUSTFLAGS",
@@ -53,6 +53,7 @@ const INHERITED: [&str; 65] = [
     "FFLAGS",
     "GCC_EXEC_PREFIX",
     "GO386",
+    "GNUMAKEFLAGS",
     "GOAMD64",
     "GOARCH",
     "GOARM",
@@ -70,6 +71,7 @@ const INHERITED: [&str; 65] = [
     "LIBRARY_PATH",
     "LIBS",
     "MACOSX_DEPLOYMENT_TARGET",
+    "MAKEFILES",
     "MAKEFLAGS",
     "NM",
     "OBJC",
@@ -114,7 +116,7 @@ pub fn of(
     isolated: bool,
     env: &[(String, String)],
 ) -> Result<Identity, String> {
-    compute(pkg, db, prefix, isolated, &host(env)?)
+    compute(pkg, db, prefix, isolated, &host(pkg, env)?)
 }
 
 fn compute(
@@ -209,7 +211,7 @@ fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
 }
 
 /// Platform, system libraries, compiler and the user's build variables.
-fn host(env: &[(String, String)]) -> Result<Value, String> {
+fn host(pkg: &Package, env: &[(String, String)]) -> Result<Value, String> {
     static SYSTEM: OnceLock<String> = OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
         if cfg!(target_os = "macos") {
@@ -231,29 +233,63 @@ fn host(env: &[(String, String)]) -> Result<Value, String> {
         "arch": crate::platform::arch_name(),
         "system": system,
         "compilers": compilers,
+        "special_compilers": special_compilers(pkg, env),
         "env": inherited(std::env::vars_os()),
     }))
 }
 
-/// How many jobs run at once does not change what they build.
-fn only_parallelism(name: &str, value: &str) -> bool {
-    match name {
-        "CMAKE_BUILD_PARALLEL_LEVEL" => true,
-        "MAKEFLAGS" => value.split_whitespace().all(|flag| {
-            ["-j", "--jobs=", "-l", "--load-average="]
+/// Versions of the other compilers the definition mentions. Only those: with every
+/// compiler of the machine, a new Rust would end the sharing of C builds.
+fn special_compilers(pkg: &Package, env: &[(String, String)]) -> Vec<String> {
+    let text = [
+        &pkg.build_commands,
+        &pkg.configure_args,
+        &pkg.cmake_args,
+        &pkg.meson_args,
+        &pkg.make_args,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|arg| arg.to_lowercase())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
+    [
+        (&["cargo", "rustc"][..], "${RUSTC:-rustc} --version"),
+        (&["go"], "go version"),
+        (&["fortran", "gfortran"], "${FC:-gfortran} --version"),
+    ]
+    .iter()
+    .filter(|(names, _)| names.iter().any(|n| words.contains(n)))
+    .map(|(_, command)| output(command, env))
+    .collect()
+}
+
+/// What `make` is told by its variable, without the flags that say how many jobs run
+/// at once and what is printed. A `make` that calls TSI puts a new name for its job
+/// server there on every run.
+fn make_flags(value: &str) -> String {
+    let is_number = |n: &str| n.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let irrelevant = |flag: &&str| {
+        ["w", "-w", "--print-directory", "--no-print-directory"].contains(flag)
+            || flag.starts_with("--jobserver-")
+            || ["-j", "--jobs=", "-l", "--load-average="]
                 .iter()
-                .filter_map(|p| flag.strip_prefix(p))
-                .any(|n| n.chars().all(|c| c.is_ascii_digit() || c == '.'))
-        }),
-        _ => false,
-    }
+                .any(|p| flag.strip_prefix(p).is_some_and(is_number))
+    };
+    let kept: Vec<&str> = value
+        .split_whitespace()
+        .filter(|f| !irrelevant(f))
+        .collect();
+    kept.join(" ")
 }
 
 /// Families of build settings. Not all of `CARGO_`: that has access tokens too, and
 /// what counts here is written into the cache.
 fn is_build_family(name: &str) -> bool {
-    const PLACE_OR_SPEED: [&str; 3] = [
+    const PLACE_OR_SPEED: [&str; 4] = [
         "CMAKE_PREFIX_PATH",
+        "CMAKE_BUILD_PARALLEL_LEVEL",
         "CARGO_BUILD_JOBS",
         "CARGO_BUILD_TARGET_DIR",
     ];
@@ -274,8 +310,16 @@ fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<Strin
             v.to_string_lossy().into_owned(),
         )
     })
-    .filter(|(k, v)| !only_parallelism(k, v))
     .filter(|(k, _)| INHERITED.contains(&k.as_str()) || is_build_family(k))
+    .map(|(k, v)| {
+        let v = if k.ends_with("MAKEFLAGS") {
+            make_flags(&v)
+        } else {
+            v
+        };
+        (k, v)
+    })
+    .filter(|(_, v)| !v.is_empty())
     .collect()
 }
 
@@ -458,14 +502,35 @@ mod tests {
         assert!(!kept("MAKEFLAGS", "-j8 -l4.5"));
         assert!(kept("MAKEFLAGS", "-j8 CFLAGS=-O0"));
         assert!(kept("MAKEFLAGS", "-e"));
+        assert!(kept("GNUMAKEFLAGS", "CFLAGS=-O0"));
+        // Set by a parallel make that calls TSI.
+        assert!(!kept(
+            "MAKEFLAGS",
+            " -j8 --jobserver-auth=fifo:/tmp/GMfifo1234"
+        ));
+        assert!(!kept("MAKEFLAGS", "w -j8 --jobserver-auth=3,4"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_compilers_count_where_the_definition_uses_them() {
+        let env = [("RUSTC".to_string(), "echo special".to_string())];
+        let cargo = pkg(r#","build_commands":["cargo build --release"]"#);
+        assert_eq!(special_compilers(&cargo, &env), ["special --version"]);
+        assert!(special_compilers(&pkg(""), &env).is_empty());
     }
 
     #[cfg(unix)]
     #[test]
     fn the_compiler_is_asked_with_the_environment_of_the_build() {
         let env = [("CC".to_string(), "echo special".to_string())];
-        assert_eq!(host(&env).unwrap()["compilers"][0], "special --version");
+        assert_eq!(
+            host(&pkg(""), &env).unwrap()["compilers"][0],
+            "special --version"
+        );
         let nowhere = [("PATH".to_string(), "/nonexistent".to_string())];
-        assert!(host(&nowhere).unwrap_err().contains("no compiler"));
+        assert!(host(&pkg(""), &nowhere)
+            .unwrap_err()
+            .contains("no compiler"));
     }
 }

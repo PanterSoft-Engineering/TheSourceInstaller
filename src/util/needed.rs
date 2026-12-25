@@ -99,8 +99,11 @@ fn macho(data: &[u8]) -> Option<Vec<String>> {
     let mut names = Vec::new();
     for _ in 0..num(16)? {
         let (command, size) = (num(at)?, num(at + 4)?);
-        // LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB
-        if matches!(command, 0xc | 0x8000_0018 | 0x8000_001f) {
+        // LC_LOAD_DYLIB and its lazy, weak, re-export and upward variants
+        if matches!(
+            command,
+            0xc | 0x20 | 0x8000_0018 | 0x8000_001f | 0x8000_0023
+        ) {
             names.push(text(data, at.checked_add(num(at + 8)?)?)?);
         }
         at = at.checked_add(size.max(8))?;

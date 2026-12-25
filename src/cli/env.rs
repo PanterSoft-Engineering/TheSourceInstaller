@@ -20,7 +20,7 @@ pub fn run(args: EnvArgs) -> Result<()> {
              Use 'tsi run <command>', or 'tsi env --json'."
         );
     }
-    let prefix = std::path::absolute(platform::resolve_prefix(args.prefix.as_deref()))?;
+    let prefix = platform::resolve_prefix(args.prefix.as_deref());
     // Printed output is text. Failing beats printing a PATH with entries missing.
     let env = dev_env(&prefix, |k| std::env::var_os(k))?
         .into_iter()

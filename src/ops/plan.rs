@@ -151,6 +151,18 @@ fn install_dir(pkg: &Package, prefix: &Path) -> PathBuf {
         .join(format!("{}-{}", pkg.name, pkg.version))
 }
 
+/// Removes a tree with write-protected directories, as Go's module cache has.
+fn remove_read_only(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    for entry in walkdir::WalkDir::new(dir).into_iter().flatten() {
+        use std::os::unix::fs::PermissionsExt;
+        if entry.file_type().is_dir() {
+            std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    std::fs::remove_dir_all(dir)
+}
+
 /// Records which build the kept source and build trees belong to.
 fn tree_marker(pkg: &Package, prefix: &Path) -> PathBuf {
     let name = format!(".{}-{}.identity", pkg.name, pkg.version);
@@ -188,6 +200,7 @@ fn discard_other_tree(
     for dir in [sources.join(&tree), prefix.join("build").join(&tree)] {
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
+                .or_else(|_| remove_read_only(&dir))
                 .with_context(|| format!("Remove outdated {}", dir.display()))?;
         }
     }
@@ -302,5 +315,25 @@ impl StaleDependents {
                 upgrade.join(" ")
             ));
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn write_protected_trees_are_removed() {
+        let t = tempfile::tempdir().unwrap();
+        let tree = t.path().join("tree");
+        std::fs::create_dir_all(tree.join("mod/pkg")).unwrap();
+        std::fs::write(tree.join("mod/pkg/file"), "x").unwrap();
+        for dir in ["mod/pkg", "mod"] {
+            std::fs::set_permissions(tree.join(dir), std::fs::Permissions::from_mode(0o555))
+                .unwrap();
+        }
+        remove_read_only(&tree).unwrap();
+        assert!(!tree.exists());
     }
 }

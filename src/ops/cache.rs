@@ -211,9 +211,9 @@ pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Op
     let mut undeclared: Vec<(String, HashSet<String>)> = Vec::new();
     for p in db.list() {
         let dir = Path::new(&p.install_path);
-        provided.names.extend(nested_libraries(dir));
-        provided.dirs.push(dir.to_path_buf());
         if declared.contains(&p.name) {
+            provided.names.extend(nested_libraries(dir));
+            provided.dirs.push(dir.to_path_buf());
             accounted.extend(libraries(dir));
         } else {
             undeclared.push((p.name.clone(), libraries(dir)));
@@ -261,7 +261,7 @@ pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Op
     (!host.is_empty()).then(|| {
         let host: Vec<String> = host.into_iter().collect();
         format!(
-            "it uses libraries of this machine that TSI did not install: {}",
+            "it uses libraries of this machine that no declared package installs: {}",
             host.join(", ")
         )
     })
@@ -278,14 +278,13 @@ impl Provided {
     /// the operating system itself (part of the identity).
     fn has(&self, lib: &str) -> bool {
         // glibc or musl, and what every compiler brings along.
-        const BASE: [&str; 20] = [
+        const BASE: [&str; 19] = [
             "ld-linux",
             "ld-musl",
             "ld64",
             "libanl",
             "libatomic",
             "libc",
-            "libc.musl",
             "libcrypt",
             "libdl",
             "libgcc_s",
@@ -310,9 +309,13 @@ impl Provided {
         let name = lib.rsplit('/').next().unwrap_or(lib);
         self.names.contains(name)
             || (cfg!(target_os = "macos") && name.starts_with("libswift"))
+            || name.starts_with("libc.musl-")
             || BASE.iter().any(|base| {
-                name.strip_prefix(base)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+                // The loader's name goes on with the architecture: ld-linux-x86-64.so.2.
+                let loader = base.starts_with("ld-");
+                name.strip_prefix(base).is_some_and(|rest| {
+                    rest.starts_with(".so") || (loader && rest.starts_with('-'))
+                })
             })
     }
 }
@@ -449,9 +452,11 @@ mod tests {
         fs::write(app.join("app"), elf_needing(&["libcurl.so.4", "libc.so.6"])).unwrap();
         let reason = foreign_libraries(&pkg, &app, &db).unwrap();
         assert!(
-            reason.ends_with("did not install: libcurl.so.4"),
+            reason.ends_with("package installs: libcurl.so.4"),
             "{reason}"
         );
+        fs::write(app.join("app"), elf_needing(&["libc-client.so.2007e"])).unwrap();
+        assert!(foreign_libraries(&pkg, &app, &db).is_some());
     }
 
     #[cfg(target_os = "macos")]
@@ -488,12 +493,14 @@ mod tests {
         let app = t.path().join("app");
         fs::create_dir_all(&app).unwrap();
         fs::write(app.join("app"), elf_needing(&["libjpeg.so.8", "libjvm.so"])).unwrap();
-        let pkg = crate::core::package::parse_package_file(
+        let mut pkg = crate::core::package::parse_package_file(
             r#"{"name":"app","version":"1","dependencies":["jpeg","java"]}"#,
         )
         .unwrap()[0]
             .clone();
         assert_eq!(foreign_libraries(&pkg, &app, &db), None);
+        pkg.dependencies.pop();
+        assert!(foreign_libraries(&pkg, &app, &db).is_some());
     }
 
     #[cfg(unix)]

@@ -30,7 +30,8 @@ A build is only reused when everything that decides its result is the same:
 - the checksum of its source
 - the builds of all its dependencies
 - the **TSI prefix path**, because programs contain absolute paths
-- operating system, system libraries and compiler versions
+- operating system, system libraries and C/C++ compiler versions, and those of Rust, Go and Fortran
+  if the package definition uses them
 - compiler settings in your environment, such as `CFLAGS`, `CPATH` or `MAKEFLAGS` (the number of
   parallel jobs does not count)
 
@@ -45,7 +46,7 @@ TSI prints `Not cached` with the reason when a package
 - has no source checksum (or, for git, no fixed commit), or depends on a package without one
 - uses a library that belongs to a package it does not declare as a dependency, or depends on such
   a package
-- uses a library of the machine that TSI did not install, for example one from Homebrew or apt.
+- uses a library of the machine that no declared package installs, for example one from Homebrew or apt.
   Another machine may not have it
 - was built against, or with a compiler (gcc, clang, binutils), installed by an older TSI, which did not record build identities.
   Reinstall that dependency with `tsi install --force <package>`
