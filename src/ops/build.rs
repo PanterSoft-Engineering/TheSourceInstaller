@@ -744,6 +744,24 @@ fn mirror_cppflags(env: &mut Vec<(String, String)>) {
     }
 }
 
+/// Keep CMake's own search away from Homebrew on macOS.
+///
+/// CMake looks into Homebrew's prefix by default. libheif took libtiff from
+/// there, which put `-I/opt/homebrew/include` ahead of TSI's `-idirafter`
+/// prefix: it compiled against Homebrew's newer png.h, linked TSI's libpng and
+/// failed on undefined symbols. Whether a package builds must not depend on
+/// what Homebrew has installed. A package's own cmake_args come later and win.
+fn cmake_ignore_homebrew(deps_prefix: &Path) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let ignored: Vec<&str> = ["/opt/homebrew", "/usr/local"]
+        .into_iter()
+        .filter(|p| Path::new(p) != deps_prefix)
+        .collect();
+    Some(format!("-DCMAKE_IGNORE_PREFIX_PATH={}", ignored.join(";")))
+}
+
 fn build_cmake(
     pkg: &Package,
     source_dir: &Path,
@@ -767,6 +785,7 @@ fn build_cmake(
         "-B".to_string(),
         build_dir.to_string_lossy().to_string(),
     ];
+    cmake_args.extend(cmake_ignore_homebrew(deps_prefix));
     cmake_args.extend(
         pkg.cmake_args
             .iter()
@@ -956,6 +975,20 @@ fn build_custom(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cmake_does_not_search_homebrew() {
+        assert_eq!(
+            cmake_ignore_homebrew(Path::new("/p/install")).unwrap(),
+            "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
+        );
+        // A TSI prefix that is one of them must stay searchable.
+        assert_eq!(
+            cmake_ignore_homebrew(Path::new("/usr/local")).unwrap(),
+            "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew"
+        );
+    }
+
     #[test]
     fn step_name_does_not_split_multibyte_chars() {
         let cmd = format!("{}{}", "a".repeat(49), "é".repeat(20));
