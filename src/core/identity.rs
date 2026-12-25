@@ -192,6 +192,20 @@ fn host(env: &[(String, String)]) -> Value {
     })
 }
 
+/// How many jobs run at once does not change what they build.
+fn only_parallelism(name: &str, value: &str) -> bool {
+    match name {
+        "CMAKE_BUILD_PARALLEL_LEVEL" => true,
+        "MAKEFLAGS" => value.split_whitespace().all(|flag| {
+            ["-j", "--jobs=", "-l", "--load-average="]
+                .iter()
+                .filter_map(|p| flag.strip_prefix(p))
+                .any(|n| n.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        }),
+        _ => false,
+    }
+}
+
 fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<String, String> {
     vars.map(|(k, v)| {
         (
@@ -199,6 +213,7 @@ fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<Strin
             v.to_string_lossy().into_owned(),
         )
     })
+    .filter(|(k, v)| !only_parallelism(k, v))
     .filter(|(k, _)| {
         INHERITED.contains(&k.as_str()) || (k.starts_with("CMAKE_") && k != "CMAKE_PREFIX_PATH")
     })
@@ -351,6 +366,15 @@ mod tests {
             seen.into_keys().collect::<Vec<_>>(),
             ["CMAKE_GENERATOR", "CPATH"]
         );
+    }
+
+    #[test]
+    fn the_number_of_jobs_does_not_change_the_identity() {
+        let kept = |k: &str, v: &str| !inherited([(k.into(), v.into())].into_iter()).is_empty();
+        assert!(!kept("CMAKE_BUILD_PARALLEL_LEVEL", "3"));
+        assert!(!kept("MAKEFLAGS", "-j8 -l4.5"));
+        assert!(kept("MAKEFLAGS", "-j8 CFLAGS=-O0"));
+        assert!(kept("MAKEFLAGS", "-e"));
     }
 
     #[cfg(unix)]
