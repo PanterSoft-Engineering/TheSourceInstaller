@@ -1,0 +1,244 @@
+//! Build identity: one hash over everything that decides what a build produces.
+//!
+//! `name-version` does not identify a build: the same version built with other
+//! flags, another compiler or another OpenSSL is a different result. Two builds
+//! with the same identity are interchangeable, which is what the build cache
+//! relies on. The hash covers the definition, the source checksum, the patches,
+//! the identities of all dependencies, the prefix, the platform and the compiler.
+
+use crate::core::database::Database;
+use crate::core::package::{parse_package_spec, Package};
+use crate::util::sha256;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::Command;
+use std::sync::OnceLock;
+
+/// Raise this when `ops/build.rs` changes what a build produces (default flags,
+/// environment, build steps). Older cache entries then no longer match.
+const RECIPE: u32 = 1;
+
+/// Compiler variables TSI passes on from the user's environment.
+const INHERITED: [&str; 6] = [
+    "CC",
+    "CXX",
+    "CFLAGS",
+    "CXXFLAGS",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "SDKROOT",
+];
+
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub hash: String,
+    /// What went into the hash, kept beside a cached build to explain a miss.
+    pub inputs: Value,
+}
+
+/// The identity `pkg` gets when it is built now, or the reason it has none.
+///
+/// Its dependencies must be installed already. A package without an identity
+/// passes that on: what is built against it cannot be identified either.
+pub fn of(pkg: &Package, db: &Database, prefix: &Path, isolated: bool) -> Result<Identity, String> {
+    compute(pkg, db, prefix, isolated, host())
+}
+
+fn compute(
+    pkg: &Package,
+    db: &Database,
+    prefix: &Path,
+    isolated: bool,
+    host: &Value,
+) -> Result<Identity, String> {
+    let mut deps = Vec::new();
+    for spec in pkg.dependencies.iter().chain(&pkg.build_dependencies) {
+        let (name, _) = parse_package_spec(spec);
+        let id = db
+            .get(&name)
+            .and_then(|p| p.build_id.clone())
+            .ok_or_else(|| format!("its dependency {name} has no build identity"))?;
+        deps.push(format!("{name}={id}"));
+    }
+    deps.sort();
+    deps.dedup();
+
+    let inputs = json!({
+        "recipe": RECIPE,
+        "name": pkg.name,
+        "version": pkg.version,
+        "source": source(pkg)?,
+        "source_dir": pkg.source_dir,
+        "patches": patches(pkg, prefix),
+        "build_system": pkg.build_system,
+        "configure_args": pkg.configure_args,
+        "cmake_args": pkg.cmake_args,
+        "meson_args": pkg.meson_args,
+        "make_args": pkg.make_args,
+        "build_commands": pkg.build_commands,
+        // Through a sorted map: the order of a HashMap changes from run to run.
+        "env": pkg.env.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "dependencies": deps,
+        "prefix": prefix.to_string_lossy(),
+        "isolated": isolated,
+        "host": host,
+    });
+    Ok(Identity {
+        hash: sha256::sha256_hex(inputs.to_string().as_bytes()),
+        inputs,
+    })
+}
+
+/// What pins the source. A branch or tag can point at something else tomorrow.
+fn source(pkg: &Package) -> Result<String, String> {
+    let s = &pkg.source;
+    if pkg.build_system == "meta" {
+        return Ok("none".into());
+    }
+    match (s.source_type.as_str(), &s.sha256, &s.commit) {
+        ("tarball" | "zip", Some(sum), _) => Ok(format!("sha256:{}", sum.to_lowercase())),
+        ("git", _, Some(commit)) => Ok(format!("git:{commit}")),
+        _ => Err("its source has no checksum or commit".into()),
+    }
+}
+
+/// Name and content of each patch. One that is not found here ships inside the
+/// source tree, whose checksum already covers it.
+fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
+    pkg.patches
+        .iter()
+        .map(|p| {
+            // `join` keeps an absolute path as it is.
+            let file = prefix.join("patches").join(p);
+            format!("{p}:{}", sha256::sha256_file(&file).unwrap_or_default())
+        })
+        .collect()
+}
+
+/// Platform, system libraries and compiler. Asked once per process.
+fn host() -> &'static Value {
+    static HOST: OnceLock<Value> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let env = |k: &str| std::env::var(k).ok();
+        let cc = env("CC").unwrap_or_else(|| "cc".into());
+        let cxx = env("CXX").unwrap_or_else(|| "c++".into());
+        let system = if cfg!(target_os = "macos") {
+            output("xcrun --show-sdk-version; sw_vers -productVersion")
+        } else {
+            // musl's ldd prints its version on stderr and fails.
+            output("ldd --version 2>&1 | head -n 2")
+        };
+        json!({
+            "os": crate::platform::os_name(),
+            "arch": crate::platform::arch_name(),
+            "system": system,
+            "cc": output(&format!("{cc} --version")),
+            "cxx": output(&format!("{cxx} --version")),
+            "env": INHERITED.iter().map(|k| (k.to_string(), env(k))).collect::<std::collections::BTreeMap<_, _>>(),
+        })
+    })
+}
+
+fn output(command: &str) -> String {
+    let out = if cfg!(windows) {
+        Command::new("cmd").args(["/C", command]).output()
+    } else {
+        Command::new("sh").args(["-c", command]).output()
+    };
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::package::parse_package_file;
+
+    fn pkg(extra: &str) -> Package {
+        parse_package_file(&format!(
+            r#"{{"name":"app","version":"1.0","build_system":"make",
+                "source":{{"type":"tarball","url":"https://a/app-1.0.tar.gz","sha256":"AB"}}{extra}}}"#
+        ))
+        .unwrap()[0]
+            .clone()
+    }
+
+    fn hash(p: &Package, db: &Database, prefix: &Path) -> String {
+        compute(p, db, prefix, false, &json!("host")).unwrap().hash
+    }
+
+    #[test]
+    fn the_same_build_has_the_same_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Database::new(t.path()).unwrap();
+        // Several keys: a HashMap order must not leak into the hash.
+        let e = r#","env":{"A":"1","B":"2","C":"3","D":"4","E":"5"}"#;
+        assert_eq!(hash(&pkg(e), &db, t.path()), hash(&pkg(e), &db, t.path()));
+        // Where the archive comes from does not matter, its checksum does.
+        let mut other_host = pkg("");
+        other_host.source.url = Some("https://b/app-1.0.tar.gz".into());
+        assert_eq!(
+            hash(&pkg(""), &db, t.path()),
+            hash(&other_host, &db, t.path())
+        );
+    }
+
+    #[test]
+    fn everything_that_changes_the_result_changes_the_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Database::new(t.path()).unwrap();
+        let base = hash(&pkg(""), &db, t.path());
+        for extra in [
+            r#","make_args":["X=1"]"#,
+            r#","configure_args":["--x"]"#,
+            r#","env":{"CFLAGS":"-O3"}"#,
+            r#","build_commands":["make"]"#,
+            r#","patches":["a.patch"]"#,
+        ] {
+            assert_ne!(base, hash(&pkg(extra), &db, t.path()), "{extra}");
+        }
+        assert_ne!(base, hash(&pkg(""), &db, Path::new("/elsewhere")));
+        let other = compute(&pkg(""), &db, t.path(), false, &json!("newer compiler"));
+        assert_ne!(base, other.unwrap().hash);
+    }
+
+    #[test]
+    fn a_changed_patch_changes_the_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Database::new(t.path()).unwrap();
+        let p = pkg(r#","patches":["a.patch"]"#);
+        std::fs::create_dir(t.path().join("patches")).unwrap();
+        std::fs::write(t.path().join("patches/a.patch"), "one").unwrap();
+        let one = hash(&p, &db, t.path());
+        std::fs::write(t.path().join("patches/a.patch"), "two").unwrap();
+        assert_ne!(one, hash(&p, &db, t.path()));
+    }
+
+    #[test]
+    fn dependencies_pass_their_identity_on() {
+        let t = tempfile::tempdir().unwrap();
+        let mut db = Database::new(t.path()).unwrap();
+        let p = pkg(r#","dependencies":["zlib"]"#);
+        let missing = compute(&p, &db, t.path(), false, &json!("host")).unwrap_err();
+        assert!(missing.contains("zlib"), "{missing}");
+
+        db.add("zlib", "1.3", t.path(), &[]).unwrap();
+        db.set_build_id("zlib", Some("one".into())).unwrap();
+        let one = hash(&p, &db, t.path());
+        db.set_build_id("zlib", Some("two".into())).unwrap();
+        assert_ne!(one, hash(&p, &db, t.path()));
+    }
+
+    #[test]
+    fn a_source_that_can_change_has_no_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Database::new(t.path()).unwrap();
+        let mut p = pkg("");
+        p.source.sha256 = None;
+        assert!(of(&p, &db, t.path(), false).is_err());
+        p.source.source_type = "git".into();
+        p.source.tag = Some("v1.0".into());
+        assert!(of(&p, &db, t.path(), false).is_err());
+        p.source.commit = Some("abc123".into());
+        assert!(of(&p, &db, t.path(), false).is_ok());
+    }
+}

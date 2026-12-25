@@ -23,6 +23,10 @@ pub struct InstalledPackage {
     /// Older databases have no such field; it loads as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<PreviousVersion>,
+    /// See `core::identity`. Missing for builds that cannot be identified and for
+    /// everything installed before TSI recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -101,6 +105,8 @@ impl Database {
             existing.install_path = install_path.to_string_lossy().to_string();
             existing.installed_at = installed_at;
             existing.dependencies = deps.to_vec();
+            // Belongs to the build that was just replaced.
+            existing.build_id = None;
         } else {
             self.packages.push(InstalledPackage {
                 name: name.to_string(),
@@ -109,6 +115,7 @@ impl Database {
                 installed_at,
                 dependencies: deps.to_vec(),
                 previous: None,
+                build_id: None,
             });
         }
         self.save()
@@ -132,6 +139,17 @@ impl Database {
             .find(|p| p.name == name)
             .with_context(|| format!("{} is not installed", name))?;
         pkg.previous = previous;
+        self.save()
+    }
+
+    /// Records which build of an installed package this is.
+    pub fn set_build_id(&mut self, name: &str, build_id: Option<String>) -> Result<()> {
+        let pkg = self
+            .packages
+            .iter_mut()
+            .find(|p| p.name == name)
+            .with_context(|| format!("{} is not installed", name))?;
+        pkg.build_id = build_id;
         self.save()
     }
 

@@ -1,0 +1,219 @@
+//! The build cache as two machines see it: one builds, the other restores.
+//! Archives come from a server on localhost, since only a source with a checksum
+//! has a build identity.
+#![cfg(unix)]
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    port: u16,
+    sha256: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("defs")).unwrap();
+
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(3);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "src-1/README", &b"hi\n"[..])
+            .unwrap();
+        let archive = tar.into_inner().unwrap().finish().unwrap();
+        let sha256 = tsi::util::sha256::sha256_hex(&archive);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let _ = stream.read(&mut [0u8; 2048]);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    archive.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&archive);
+            }
+        });
+        Fixture {
+            _temp: temp,
+            root,
+            port,
+            sha256,
+        }
+    }
+
+    /// Every build of the package appends a line to `built.log`.
+    fn publish(&self, name: &str, deps: &[&str], commands: &[&str]) {
+        let log = self.root.join("built.log");
+        let mut all = vec![format!("echo {name} >> {}", log.display())];
+        all.extend(commands.iter().map(|c| c.to_string()));
+        let def = serde_json::json!({
+            "name": name, "version": "1",
+            "source": {
+                "type": "tarball",
+                "url": format!("http://127.0.0.1:{}/{name}-1.tar.gz", self.port),
+                "sha256": self.sha256,
+            },
+            "dependencies": deps,
+            "build_system": "custom",
+            "build_commands": all,
+        });
+        std::fs::write(self.root.join(format!("defs/{name}.json")), def.to_string()).unwrap();
+    }
+
+    fn run(&self, args: &[&str], cache: &Path) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_tsi"))
+            .args(args)
+            .env("TSI_PREFIX", self.prefix())
+            .env("TSI_CACHE_DIR", cache)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "{args:?}: {text}");
+        text
+    }
+
+    fn prefix(&self) -> PathBuf {
+        self.root.join("prefix")
+    }
+
+    fn cache(&self) -> PathBuf {
+        self.root.join("cache")
+    }
+
+    /// The same prefix path on a machine that has nothing installed.
+    fn fresh_machine(&self) {
+        let _ = std::fs::remove_dir_all(self.prefix());
+        self.run(
+            &[
+                "update",
+                "--local",
+                self.root.join("defs").to_str().unwrap(),
+            ],
+            &self.cache(),
+        );
+    }
+
+    fn built(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("built.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+const TOOL: &str = "mkdir -p $TSI_INSTALL_DIR/bin && printf '#!/bin/sh\\necho works\\n' > $TSI_INSTALL_DIR/bin/tool && chmod +x $TSI_INSTALL_DIR/bin/tool && ln -s tool $TSI_INSTALL_DIR/bin/alias";
+const LIB: &str = "mkdir -p $TSI_INSTALL_DIR/lib && echo x > $TSI_INSTALL_DIR/lib/liblow.so.1";
+
+fn works(f: &Fixture, program: &str) {
+    let out = Command::new(f.prefix().join("install/bin").join(program))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "works\n");
+}
+
+#[test]
+fn a_second_machine_restores_instead_of_building() {
+    let f = Fixture::new();
+    f.publish("low", &[], &[LIB]);
+    f.publish("tool", &["low"], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    assert_eq!(f.built(), ["low", "tool"]);
+
+    f.fresh_machine();
+    let text = f.run(&["install", "tool"], &f.cache());
+    assert!(text.contains("Restored tool 1 from cache"), "{text}");
+    assert_eq!(f.built(), ["low", "tool"], "nothing may be built again");
+    works(&f, "tool");
+    works(&f, "alias");
+    // It is a normal installed package: removable, with its dependencies known.
+    f.run(&["uninstall", "tool"], &f.cache());
+    assert!(!f.prefix().join("install/bin/tool").exists());
+}
+
+#[test]
+fn a_changed_dependency_rebuilds_what_uses_it() {
+    let f = Fixture::new();
+    f.publish("low", &[], &[LIB]);
+    f.publish("tool", &["low"], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+
+    f.publish("low", &[], &[LIB, "true"]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    assert_eq!(f.built(), ["low", "tool", "low", "tool"]);
+}
+
+#[test]
+fn force_builds_and_an_empty_variable_turns_the_cache_off() {
+    let f = Fixture::new();
+    f.publish("tool", &[], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    f.run(&["install", "--force", "tool"], &f.cache());
+    assert_eq!(f.built().len(), 2);
+    f.fresh_machine();
+    f.run(&["install", "tool"], Path::new(""));
+    assert_eq!(f.built().len(), 3);
+}
+
+#[test]
+fn a_damaged_entry_is_built_again() {
+    let f = Fixture::new();
+    f.publish("tool", &[], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    let entry = std::fs::read_dir(f.cache().join("v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::write(entry.join("files.tar.gz"), "broken").unwrap();
+
+    f.fresh_machine();
+    let text = f.run(&["install", "tool"], &f.cache());
+    assert!(text.contains("is damaged"), "{text}");
+    assert_eq!(f.built().len(), 2);
+    works(&f, "tool");
+}
+
+#[test]
+fn a_build_that_uses_an_undeclared_library_stays_out() {
+    let f = Fixture::new();
+    f.publish("low", &[], &[LIB]);
+    f.publish(
+        "leaky",
+        &[],
+        &["mkdir -p $TSI_INSTALL_DIR/bin && printf '\\177ELF\\0liblow.so.1\\0' > $TSI_INSTALL_DIR/bin/leaky"],
+    );
+    f.fresh_machine();
+    f.run(&["install", "low"], &f.cache());
+    let text = f.run(&["install", "leaky"], &f.cache());
+    assert!(text.contains("does not declare: low"), "{text}");
+    let cached: Vec<String> = std::fs::read_dir(f.cache().join("v1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(cached.len(), 1, "{cached:?}");
+    assert!(cached[0].starts_with("low-1-"));
+}

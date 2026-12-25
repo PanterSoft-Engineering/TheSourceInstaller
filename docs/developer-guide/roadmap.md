@@ -35,7 +35,7 @@ Ordered by how early it stops a new user.
 | 2 | After the documented install, `tsi install curl` left `curl` off the PATH | Fixed |
 | 3 | No supported way to use an installed library in your own project | Fixed: `tsi env`, `tsi run` |
 | 4 | No way to see what an install will build before it starts | Fixed: `tsi install --dry-run` |
-| 5 | Every machine compiles everything; no binaries are shared, not even inside one team | Open: needs a design decision |
+| 5 | Every machine compiles everything; no binaries are shared, not even inside one team | Fixed for a shared directory at one prefix path: [build cache](../user-guide/build-cache.md). Downloads over HTTP open |
 | 6 | One global prefix. Two projects cannot need different versions of a library | Open: needs a design decision |
 | 7 | 2,636 of 3,253 archive versions have no checksum. All but 2 packages have one for the newest version | TSI now warns; backfill open |
 | 8 | Intel macOS: 261 built, 54 failed, 82 skipped, 8 not supported | Open |
@@ -49,16 +49,19 @@ build loop, and they had drifted: only `install` checked platform support. All t
 `ops/plan.rs`: `plan` decides, `execute` builds. A dry run is `plan` alone, and a binary cache would
 hook into `execute` once.
 
-**Next, in this order.** Each step makes the following one possible.
+**Done.** Build identity (`core/identity.rs`): a hash over definition, source checksum, patches,
+dependency identities, prefix, platform and compiler, recorded for every installed package. The build
+cache (`ops/cache.rs`) looks it up in a shared directory before `execute` builds.
 
-1. **Build identity.** Give every build a hash over its definition, source checksum, patches,
-   dependency hashes, platform and toolchain. Today `name-version` identifies a build, so two
-   builds with different flags or dependencies look the same. The hash needs a new database field.
-2. **Binary cache.** Look up the hash in a directory or on an HTTP server before building. A team
-   compiles once in CI and everyone else downloads. Needs signatures, and a way to handle the
-   absolute prefix that builds bake into their files.
+**Next, in this order.**
+
+1. **Builds that see only what they declare.** All builds share one prefix, so a configure script finds
+   everything that happens to be installed. Results depend on install order: an installed `libuuid`
+   broke later cmake builds on macOS. The cache refuses builds that use an undeclared library, but it
+   only sees dynamic libraries, not headers, tools or static libraries.
+2. **Cache over HTTP.** Needs signed entries, because a download server is not a trusted directory.
 3. **Project environments.** A project file lists its packages, a lock file pins them, and
-   `tsi run` and `tsi env` use that set instead of the global one. With the hash, projects share
+   `tsi run` and `tsi env` use that set instead of the global one. With the identity, projects share
    identical builds on disk.
 
 ## Roadmap
@@ -66,7 +69,7 @@ hook into `execute` once.
 | Milestone | Contents | Done when |
 | --- | --- | --- |
 | 1. Trustworthy | Checksums for all versions, Intel macOS repaired | No unverified archive in the catalogue; at least 95 % of supported packages build on all four tested platforms |
-| 2. Fast | Build identity, binary cache | A second machine installs `curl` without compiling |
+| 2. Fast | Build identity and shared cache (done), declared-only builds, cache over HTTP | A new user installs `curl` without compiling |
 | 3. Per project | Project file, project lock file | Two projects on one machine use different OpenSSL versions |
 | 4. Known | Missing developer tools added, comparison page, announcement to Intel Mac and HPC users | First package contributed from outside |
 
