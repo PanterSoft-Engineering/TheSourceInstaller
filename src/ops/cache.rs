@@ -16,6 +16,7 @@ use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -71,6 +72,8 @@ impl Cache {
         fs::create_dir_all(parent)?;
         let staging = Staging::new(parent, install_dir)?;
         let mut tar = tar::Archive::new(GzDecoder::new(fs::File::open(&archive)?));
+        // Also setuid and the like, which unpacking drops otherwise.
+        tar.set_preserve_permissions(true);
         tar.unpack(&staging.0).context("Unpack cached build")?;
         if install_dir.exists() {
             fs::remove_dir_all(install_dir).context("Clean stale install dir")?;
@@ -198,32 +201,43 @@ pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Op
         .map(|f| f.file_name().to_string_lossy().into_owned())
         .filter(|n| is_library_name(n))
         .collect();
-    let mut known = own.clone();
+    let mut provided = Provided {
+        names: own.clone(),
+        dirs: vec![install_dir.to_path_buf()],
+    };
+    // What a declared package brings along is not a sign of another one that has a
+    // library of the same name.
+    let mut accounted = own;
     let mut undeclared: Vec<(String, HashSet<String>)> = Vec::new();
     for p in db.list() {
-        let libs = libraries(Path::new(&p.install_path));
-        known.extend(libs.iter().cloned());
-        if !declared.contains(&p.name) {
-            undeclared.push((p.name.clone(), libs.difference(&own).cloned().collect()));
+        let dir = Path::new(&p.install_path);
+        provided.names.extend(nested_libraries(dir));
+        provided.dirs.push(dir.to_path_buf());
+        if declared.contains(&p.name) {
+            accounted.extend(libraries(dir));
+        } else {
+            undeclared.push((p.name.clone(), libraries(dir)));
         }
     }
-    let prefix = install_dir.parent().and_then(Path::parent);
+    for (_, libs) in &mut undeclared {
+        libs.retain(|l| !accounted.contains(l));
+    }
+    if let Some(install) = install_dir.parent() {
+        provided.dirs.push(install.join("lib"));
+    }
 
     let (mut packages, mut host) = (Vec::new(), BTreeSet::new());
     for file in WalkDir::new(install_dir).into_iter().flatten() {
         if !file.file_type().is_file() {
             continue;
         }
-        let Ok(data) = fs::read(file.path()) else {
+        let Some(data) = read_native(file.path()) else {
             continue;
         };
-        if !is_native(&data) {
-            continue;
-        }
         host.extend(
             needed_libraries(&data)
                 .into_iter()
-                .filter(|lib| is_from_host(lib, &known, prefix)),
+                .filter(|lib| !provided.has(lib)),
         );
         // Not only the link entries: a program can also load a library by name.
         // A name that appears for another reason keeps a build out of the cache,
@@ -253,47 +267,77 @@ pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Op
     })
 }
 
-/// Whether a link entry is for a library that neither TSI nor the operating system
-/// itself (part of the identity) provides.
-fn is_from_host(lib: &str, known: &HashSet<String>, prefix: Option<&Path>) -> bool {
-    // glibc or musl, and what every compiler brings along.
-    const BASE: [&str; 20] = [
-        "ld-linux",
-        "ld-musl",
-        "ld64",
-        "libanl",
-        "libatomic",
-        "libc",
-        "libc.musl",
-        "libcrypt",
-        "libdl",
-        "libgcc_s",
-        "libgomp",
-        "libm",
-        "libmvec",
-        "libpthread",
-        "libquadmath",
-        "libresolv",
-        "librt",
-        "libstdc++",
-        "libutil",
-        "linux-vdso",
-    ];
-    if lib.starts_with('@') || lib.starts_with("/usr/lib/") || lib.starts_with("/System/") {
-        return false;
+/// The libraries a restored build can count on, besides those of the system.
+struct Provided {
+    names: HashSet<String>,
+    dirs: Vec<PathBuf>,
+}
+
+impl Provided {
+    /// Whether a link entry is for a library that TSI has installed or that belongs to
+    /// the operating system itself (part of the identity).
+    fn has(&self, lib: &str) -> bool {
+        // glibc or musl, and what every compiler brings along.
+        const BASE: [&str; 20] = [
+            "ld-linux",
+            "ld-musl",
+            "ld64",
+            "libanl",
+            "libatomic",
+            "libc",
+            "libc.musl",
+            "libcrypt",
+            "libdl",
+            "libgcc_s",
+            "libgomp",
+            "libm",
+            "libmvec",
+            "libpthread",
+            "libquadmath",
+            "libresolv",
+            "librt",
+            "libstdc++",
+            "libutil",
+            "linux-vdso",
+        ];
+        if cfg!(target_os = "macos") && lib.starts_with('/') {
+            // The path decides: a version that was replaced or a source tree lies in
+            // the prefix too, but is not there after a restore.
+            return lib.starts_with("/usr/lib/")
+                || lib.starts_with("/System/")
+                || self.dirs.iter().any(|d| Path::new(lib).starts_with(d));
+        }
+        let name = lib.rsplit('/').next().unwrap_or(lib);
+        self.names.contains(name)
+            || (cfg!(target_os = "macos") && name.starts_with("libswift"))
+            || BASE.iter().any(|base| {
+                name.strip_prefix(base)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+            })
     }
-    if prefix.is_some_and(|p| Path::new(lib).starts_with(p)) {
-        return false;
+}
+
+/// The content of an ELF or Mach-O file, None for any other.
+fn read_native(path: &Path) -> Option<Vec<u8>> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut data = vec![0; 4];
+    file.read_exact(&mut data).ok()?;
+    if !is_native(&data) {
+        return None;
     }
-    let name = lib.rsplit('/').next().unwrap_or(lib);
-    if lib.starts_with('/') && cfg!(target_os = "macos") {
-        return true;
-    }
-    !known.contains(name)
-        && !BASE.iter().any(|base| {
-            name.strip_prefix(base)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
-        })
+    file.read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+/// Like `libraries`, with those in directories below (`lib/server/libjvm.so`).
+fn nested_libraries(install_dir: &Path) -> impl Iterator<Item = String> {
+    ["lib", "lib64"]
+        .map(|d| install_dir.join(d))
+        .into_iter()
+        .flat_map(WalkDir::new)
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_library_name(n))
 }
 
 /// File names of the shared libraries in a package's lib directories.
@@ -412,14 +456,70 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn homebrew_libraries_are_from_the_machine() {
-        let known = HashSet::from(["libz.1.dylib".to_string()]);
-        let host = |lib| is_from_host(lib, &known, Some(Path::new("/opt/tsi")));
-        // Also when TSI has a library of that name: the path decides.
-        assert!(host("/opt/homebrew/opt/zlib/lib/libz.1.dylib"));
-        assert!(!host("/opt/tsi/install/zlib-1.3/lib/libz.1.dylib"));
-        assert!(!host("/usr/lib/libz.1.dylib"));
-        assert!(!host("@rpath/libfoo.dylib"));
+    fn on_macos_the_path_of_a_library_decides() {
+        let provided = Provided {
+            names: HashSet::from(["libz.1.dylib".to_string()]),
+            dirs: vec!["/opt/tsi/install/zlib-1.3".into()],
+        };
+        // Also when TSI has a library of that name.
+        assert!(!provided.has("/opt/homebrew/opt/zlib/lib/libz.1.dylib"));
+        // The version an upgrade is replacing right now.
+        assert!(!provided.has("/opt/tsi/install/zlib-1.2/lib/libz.1.dylib"));
+        assert!(provided.has("/opt/tsi/install/zlib-1.3/lib/libz.1.dylib"));
+        assert!(provided.has("/usr/lib/libz.1.dylib"));
+        assert!(provided.has("@rpath/libz.1.dylib"));
+        assert!(!provided.has("@rpath/libfoo.dylib"));
+    }
+
+    #[test]
+    fn declared_libraries_count_wherever_they_are_and_whoever_else_has_them() {
+        let t = tempfile::tempdir().unwrap();
+        let mut db = Database::new(&t.path().join("db")).unwrap();
+        for (name, lib) in [
+            ("jpeg", "lib/libjpeg.so.8"),
+            ("jpeg-turbo", "lib/libjpeg.so.8"),
+            ("java", "lib/server/libjvm.so"),
+        ] {
+            let dir = t.path().join(name);
+            fs::create_dir_all(dir.join(lib).parent().unwrap()).unwrap();
+            fs::write(dir.join(lib), "x").unwrap();
+            db.add(name, "1", &dir, &[]).unwrap();
+        }
+        let app = t.path().join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("app"), elf_needing(&["libjpeg.so.8", "libjvm.so"])).unwrap();
+        let pkg = crate::core::package::parse_package_file(
+            r#"{"name":"app","version":"1","dependencies":["jpeg","java"]}"#,
+        )
+        .unwrap()[0]
+            .clone();
+        assert_eq!(foreign_libraries(&pkg, &app, &db), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_permissions_survive() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let (built, restored) = (t.path().join("built"), t.path().join("restored"));
+        fs::create_dir(&built).unwrap();
+        fs::write(built.join("helper"), "x").unwrap();
+        fs::set_permissions(built.join("helper"), fs::Permissions::from_mode(0o4755)).unwrap();
+        let pkg = crate::core::package::parse_package_file(r#"{"name":"app","version":"1"}"#)
+            .unwrap()[0]
+            .clone();
+        let id = Identity {
+            hash: "h".into(),
+            inputs: serde_json::Value::Null,
+        };
+        let cache = Cache::new(&t.path().join("cache"));
+        cache.store(&pkg, &id, &built, false).unwrap();
+        assert!(cache.restore(&pkg, &id, &restored).unwrap());
+        let mode = fs::metadata(restored.join("helper"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o4755);
     }
 
     #[cfg(unix)]

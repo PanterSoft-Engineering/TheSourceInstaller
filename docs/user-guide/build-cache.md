@@ -17,7 +17,7 @@ Or for a single command or a CI job:
 TSI_CACHE_DIR=/mnt/team/tsi-cache tsi install curl
 ```
 
-An empty `TSI_CACHE_DIR=` turns the cache off for one command. There is no cache by default.
+A relative `cache_dir` starts at the TSI prefix. An empty `TSI_CACHE_DIR=` turns the cache off for one command. There is no cache by default.
 
 `tsi install`, `tsi upgrade` and `tsi bootstrap` look in the cache before they build, and add
 what they build. `tsi install --force` always builds, and replaces the cached copy.

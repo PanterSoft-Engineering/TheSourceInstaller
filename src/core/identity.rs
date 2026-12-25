@@ -23,11 +23,9 @@ const RECIPE: u32 = 2;
 /// Variables of the user's environment that change what a build produces. TSI
 /// passes them on, so a build made with them must not pass for one without.
 /// CPPFLAGS, LDFLAGS and the search paths TSI sets itself are not among them.
-const INHERITED: [&str; 55] = [
+const INHERITED: [&str; 65] = [
     "AR",
     "AS",
-    "CARGO_BUILD_RUSTFLAGS",
-    "CARGO_BUILD_TARGET",
     "CARGO_ENCODED_RUSTFLAGS",
     "CC",
     "CC_LD",
@@ -54,9 +52,21 @@ const INHERITED: [&str; 55] = [
     "FCFLAGS",
     "FFLAGS",
     "GCC_EXEC_PREFIX",
+    "GO386",
+    "GOAMD64",
+    "GOARCH",
+    "GOARM",
+    "GOARM64",
+    "GOEXPERIMENT",
     "GOFLAGS",
+    "GOMIPS",
+    "GOMIPS64",
+    "GOOS",
+    "GOPPC64",
+    "GORISCV64",
     "LD",
     "LDLIBS",
+    "LD_RUN_PATH",
     "LIBRARY_PATH",
     "LIBS",
     "MACOSX_DEPLOYMENT_TARGET",
@@ -239,6 +249,24 @@ fn only_parallelism(name: &str, value: &str) -> bool {
     }
 }
 
+/// Families of build settings. Not all of `CARGO_`: that has access tokens too, and
+/// what counts here is written into the cache.
+fn is_build_family(name: &str) -> bool {
+    const PLACE_OR_SPEED: [&str; 3] = [
+        "CMAKE_PREFIX_PATH",
+        "CARGO_BUILD_JOBS",
+        "CARGO_BUILD_TARGET_DIR",
+    ];
+    !PLACE_OR_SPEED.contains(&name)
+        && (["CMAKE_", "CARGO_PROFILE_", "CARGO_BUILD_"]
+            .iter()
+            .any(|family| name.starts_with(family))
+            // CARGO_TARGET_<platform>_RUSTFLAGS or _LINKER, not CARGO_TARGET_DIR.
+            || (name.starts_with("CARGO_TARGET_") && name != "CARGO_TARGET_DIR")
+            // Results of configure checks: ac_cv_, lt_cv_, gl_cv_.
+            || name.contains("_cv_"))
+}
+
 fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<String, String> {
     vars.map(|(k, v)| {
         (
@@ -247,11 +275,7 @@ fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<Strin
         )
     })
     .filter(|(k, v)| !only_parallelism(k, v))
-    .filter(|(k, _)| {
-        INHERITED.contains(&k.as_str())
-            || (k.starts_with("CMAKE_") && k != "CMAKE_PREFIX_PATH")
-            || k.starts_with("ac_cv_")
-    })
+    .filter(|(k, _)| INHERITED.contains(&k.as_str()) || is_build_family(k))
     .collect()
 }
 
@@ -399,11 +423,31 @@ mod tests {
 
     #[test]
     fn build_variables_of_the_user_count_and_others_do_not() {
-        let vars = ["CPATH", "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH", "HOME"];
+        let vars = [
+            "CPATH",
+            "CMAKE_GENERATOR",
+            "CMAKE_PREFIX_PATH",
+            "HOME",
+            "GOAMD64",
+            "GOPROXY",
+            "gl_cv_func_x",
+            "CARGO_REGISTRY_TOKEN",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_JOBS",
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+            "CARGO_PROFILE_RELEASE_LTO",
+        ];
         let seen = inherited(vars.iter().map(|k| (k.into(), "x".into())));
         assert_eq!(
             seen.into_keys().collect::<Vec<_>>(),
-            ["CMAKE_GENERATOR", "CPATH"]
+            [
+                "CARGO_PROFILE_RELEASE_LTO",
+                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+                "CMAKE_GENERATOR",
+                "CPATH",
+                "GOAMD64",
+                "gl_cv_func_x",
+            ]
         );
     }
 

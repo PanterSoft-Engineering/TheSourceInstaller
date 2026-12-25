@@ -104,7 +104,7 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
         }
         if !is_meta {
-            discard_other_tree(pkg, opts.prefix, id.as_ref().ok())?;
+            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)?;
         }
         install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose)?;
         if !is_meta {
@@ -162,7 +162,15 @@ fn tree_marker(pkg: &Package, prefix: &Path) -> PathBuf {
 /// They are kept so that a failed build can be retried, but `make` in a tree made
 /// with other flags, patches or sources may find everything up to date and
 /// install the old result under the new identity.
-fn discard_other_tree(pkg: &Package, prefix: &Path, id: Option<&Identity>) -> Result<()> {
+///
+/// The installed packages count as well: a failed build may already have linked
+/// against one that nobody declared, and that is uninstalled before the retry.
+fn discard_other_tree(
+    pkg: &Package,
+    prefix: &Path,
+    id: Option<&Identity>,
+    db: &Database,
+) -> Result<()> {
     let tree = format!("{}-{}", pkg.name, pkg.version);
     let sources = prefix.join("sources");
     let marker = tree_marker(pkg, prefix);
@@ -171,7 +179,10 @@ fn discard_other_tree(pkg: &Package, prefix: &Path, id: Option<&Identity>) -> Re
         let _ = std::fs::remove_file(&marker);
         return Ok(());
     };
-    if std::fs::read_to_string(&marker).is_ok_and(|hash| hash == id.hash) {
+    let mut installed: Vec<&str> = db.list().iter().map(|p| p.install_path.as_str()).collect();
+    installed.sort();
+    let state = format!("{}\n{}\n", id.hash, installed.join("\n"));
+    if std::fs::read_to_string(&marker).is_ok_and(|kept| kept == state) {
         return Ok(());
     }
     for dir in [sources.join(&tree), prefix.join("build").join(&tree)] {
@@ -181,7 +192,7 @@ fn discard_other_tree(pkg: &Package, prefix: &Path, id: Option<&Identity>) -> Re
         }
     }
     std::fs::create_dir_all(&sources).context("Create sources dir")?;
-    std::fs::write(&marker, &id.hash).context("Record the identity of the source tree")
+    std::fs::write(&marker, state).context("Record the identity of the source tree")
 }
 
 /// Installs `pkg` from the cache. `Ok(false)` when the cache does not have it.

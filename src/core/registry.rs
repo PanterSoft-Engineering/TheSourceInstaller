@@ -184,7 +184,8 @@ fn version_parts(version: &str) -> Vec<(u8, u64, String)> {
             } else {
                 let text = chunk.to_lowercase();
                 let marker = match text.as_str() {
-                    "alpha" | "beta" | "pre" | "rc" | "dev" => true,
+                    "alpha" | "beta" | "pre" | "preview" | "rc" | "dev" | "snapshot"
+                    | "milestone" | "nightly" | "canary" => true,
                     // `2.1.0b1` is a beta, `3.6b` a release.
                     "a" | "b" => !tail.is_empty(),
                     // A word of its own is one too (`-preview1`, `-SNAPSHOT`, `-M1`),
@@ -230,6 +231,7 @@ mod semver_compare_tests {
             ("3.0.0", "3.0.0-preview1"),
             ("3.0.0", "3.0.0-SNAPSHOT"),
             ("3.0.0", "3.0.0-M1"),
+            ("2.0.0", "2.0.0preview2"),
             ("5.9.4-stable", "5.9.4"),
         ] {
             assert!(semver_compare(newer, older).is_gt(), "{newer} > {older}");

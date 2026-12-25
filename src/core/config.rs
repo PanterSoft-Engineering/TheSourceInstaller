@@ -59,7 +59,11 @@ impl Config {
         Self {
             strict_isolation: cfg.strict_isolation.unwrap_or(true),
             log_level: cfg.log_level.unwrap_or_else(|| "info".to_string()),
-            cache_dir: cfg.cache_dir,
+            // Relative to the file it is written in, not to where tsi is run.
+            cache_dir: cfg
+                .cache_dir
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(|dir| prefix.join(dir)),
         }
     }
 }
@@ -67,6 +71,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_dir_is_relative_to_the_prefix_and_may_be_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (text, expected) in [
+            ("", None),
+            ("shared", Some(tmp.path().join("shared"))),
+            ("/srv/tsi", Some("/srv/tsi".into())),
+        ] {
+            let toml = format!("cache_dir = \"{text}\"");
+            std::fs::write(tmp.path().join("tsi.toml"), toml).unwrap();
+            assert_eq!(Config::load(tmp.path()).cache_dir, expected);
+        }
+    }
 
     #[test]
     fn unparseable_config_keeps_the_safe_default() {
