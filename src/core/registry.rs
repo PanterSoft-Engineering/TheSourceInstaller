@@ -162,6 +162,10 @@ fn semver_compare(a: &str, b: &str) -> std::cmp::Ordering {
         .unwrap_or(std::cmp::Ordering::Equal)
 }
 
+const AFTER_RELEASE: [&str; 10] = [
+    "final", "ga", "p", "patch", "pl", "post", "r", "release", "sp", "stable",
+];
+
 /// Runs of digits and of letters as (rank, number, text). Ranks: 0 pre-release
 /// marker, 1 end of the version, 2 other letters, 3 number.
 fn version_parts(version: &str) -> Vec<(u8, u64, String)> {
@@ -179,9 +183,16 @@ fn version_parts(version: &str) -> Vec<(u8, u64, String)> {
                 (3, chunk.parse().unwrap_or(u64::MAX), String::new())
             } else {
                 let text = chunk.to_lowercase();
-                // `2.1.0b1` is a beta, `3.6b` a release.
-                let marker = matches!(text.as_str(), "alpha" | "beta" | "pre" | "rc" | "dev")
-                    || (matches!(text.as_str(), "a" | "b") && !tail.is_empty());
+                let marker = match text.as_str() {
+                    "alpha" | "beta" | "pre" | "rc" | "dev" => true,
+                    // `2.1.0b1` is a beta, `3.6b` a release.
+                    "a" | "b" => !tail.is_empty(),
+                    // A word of its own is one too (`-preview1`, `-SNAPSHOT`, `-M1`),
+                    // unless it says the opposite.
+                    _ => {
+                        chunk.len() + tail.len() == token.len() && !AFTER_RELEASE.contains(&&*text)
+                    }
+                };
                 (if marker { 0 } else { 2 }, 0, text)
             });
         }
@@ -216,6 +227,10 @@ mod semver_compare_tests {
             ("2.1.0", "2.1.0b1"),
             ("1.76.0", "1.76.0-pre1"),
             ("1.10", "1.9"),
+            ("3.0.0", "3.0.0-preview1"),
+            ("3.0.0", "3.0.0-SNAPSHOT"),
+            ("3.0.0", "3.0.0-M1"),
+            ("5.9.4-stable", "5.9.4"),
         ] {
             assert!(semver_compare(newer, older).is_gt(), "{newer} > {older}");
         }

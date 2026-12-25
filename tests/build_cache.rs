@@ -275,3 +275,29 @@ fn a_build_that_uses_an_undeclared_library_stays_out() {
     assert_eq!(cached.len(), 1, "{cached:?}");
     assert!(cached[0].starts_with("low-1-"));
 }
+
+#[test]
+fn a_tree_built_with_an_undeclared_library_is_not_reused() {
+    let f = Fixture::new();
+    f.publish("low", &[], &[LIB]);
+    // Like make: what is already in the source tree counts as up to date.
+    let low = f.prefix().join("install/lib/liblow.so.1");
+    f.publish(
+        "leaky",
+        &[],
+        &[&format!(
+            "test -f out || {{ printf '\\177ELF\\0' > out; test ! -f {} || printf 'liblow.so.1\\0' >> out; }}; \
+             mkdir -p $TSI_INSTALL_DIR/bin && cp out $TSI_INSTALL_DIR/bin/leaky",
+            low.display()
+        )],
+    );
+    f.fresh_machine();
+    f.run(&["install", "low"], &f.cache());
+    let text = f.run(&["install", "leaky"], &f.cache());
+    assert!(text.contains("does not declare: low"), "{text}");
+    f.run(&["uninstall", "leaky"], &f.cache());
+    f.run(&["uninstall", "low"], &f.cache());
+    f.run(&["install", "leaky"], &f.cache());
+    let program = std::fs::read(f.prefix().join("install/leaky-1/bin/leaky")).unwrap();
+    assert!(!program.ends_with(b"liblow.so.1\0"), "old tree reused");
+}

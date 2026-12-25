@@ -18,35 +18,63 @@ use std::sync::OnceLock;
 
 /// Raise this when `ops/build.rs` changes what a build produces (default flags,
 /// environment, build steps). Older cache entries then no longer match.
-const RECIPE: u32 = 1;
+const RECIPE: u32 = 2;
 
 /// Variables of the user's environment that change what a build produces. TSI
 /// passes them on, so a build made with them must not pass for one without.
 /// CPPFLAGS, LDFLAGS and the search paths TSI sets itself are not among them.
-const INHERITED: [&str; 27] = [
+const INHERITED: [&str; 55] = [
     "AR",
     "AS",
+    "CARGO_BUILD_RUSTFLAGS",
+    "CARGO_BUILD_TARGET",
+    "CARGO_ENCODED_RUSTFLAGS",
     "CC",
+    "CC_LD",
     "CFLAGS",
+    "CGO_CFLAGS",
+    "CGO_CPPFLAGS",
+    "CGO_CXXFLAGS",
+    "CGO_ENABLED",
+    "CGO_LDFLAGS",
+    "COMPILER_PATH",
     "CONFIG_SITE",
     "CPATH",
     "CPLUS_INCLUDE_PATH",
     "CPP",
     "CXX",
+    "CXXCPP",
     "CXXFLAGS",
+    "CXX_LD",
     "C_INCLUDE_PATH",
+    "F77",
+    "F90",
+    "F90FLAGS",
     "FC",
+    "FCFLAGS",
     "FFLAGS",
+    "GCC_EXEC_PREFIX",
+    "GOFLAGS",
     "LD",
+    "LDLIBS",
     "LIBRARY_PATH",
     "LIBS",
     "MACOSX_DEPLOYMENT_TARGET",
     "MAKEFLAGS",
     "NM",
+    "OBJC",
+    "OBJCFLAGS",
+    "OBJCXX",
+    "OBJCXXFLAGS",
     "OBJC_INCLUDE_PATH",
+    "PERL5LIB",
+    "PERL_MM_OPT",
     "PKG_CONFIG",
     "PKG_CONFIG_LIBDIR",
+    "PKG_CONFIG_SYSROOT_DIR",
+    "PYTHONPATH",
     "RANLIB",
+    "RUSTC",
     "RUSTFLAGS",
     "SDKROOT",
     "SOURCE_DATE_EPOCH",
@@ -55,7 +83,7 @@ const INHERITED: [&str; 27] = [
 
 /// Packages that replace the system's compiler once they are installed, because
 /// the prefix comes first in a build's PATH, without anybody declaring them.
-const TOOLCHAIN: [&str; 4] = ["binutils", "clang", "gcc", "llvm"];
+pub(crate) const TOOLCHAIN: [&str; 4] = ["binutils", "clang", "gcc", "llvm"];
 
 #[derive(Debug, Clone)]
 pub struct Identity {
@@ -76,7 +104,7 @@ pub fn of(
     isolated: bool,
     env: &[(String, String)],
 ) -> Result<Identity, String> {
-    compute(pkg, db, prefix, isolated, &host(env))
+    compute(pkg, db, prefix, isolated, &host(env)?)
 }
 
 fn compute(
@@ -111,11 +139,11 @@ fn compute(
         .iter()
         .filter(|name| **name != pkg.name)
         .filter_map(|name| db.get(name))
-        .map(|p| {
-            let id = p.build_id.as_ref().unwrap_or(&p.install_path);
-            format!("{}={id}", p.name)
+        .map(|p| match &p.build_id {
+            Some(id) => Ok(format!("{}={id}", p.name)),
+            None => Err(format!("the installed {} has no build identity", p.name)),
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
 
     let inputs = json!({
         "recipe": RECIPE,
@@ -171,7 +199,7 @@ fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
 }
 
 /// Platform, system libraries, compiler and the user's build variables.
-fn host(env: &[(String, String)]) -> Value {
+fn host(env: &[(String, String)]) -> Result<Value, String> {
     static SYSTEM: OnceLock<String> = OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
         if cfg!(target_os = "macos") {
@@ -181,15 +209,20 @@ fn host(env: &[(String, String)]) -> Value {
             output("ldd --version 2>&1 | head -n 2", &[])
         }
     });
-    json!({
+    // Asked with the build's own PATH and CC. Not only cc: autoconf prefers gcc,
+    // other build systems clang.
+    let compilers = ["${CC:-cc}", "${CXX:-c++}", "gcc", "g++", "clang"]
+        .map(|name| output(&format!("{name} --version"), env));
+    if compilers.iter().all(String::is_empty) {
+        return Err("no compiler was found to identify it by".into());
+    }
+    Ok(json!({
         "os": crate::platform::os_name(),
         "arch": crate::platform::arch_name(),
         "system": system,
-        // Asked with the build's own PATH and CC: that is the compiler that will run.
-        "cc": output("${CC:-cc} --version", env),
-        "cxx": output("${CXX:-c++} --version", env),
+        "compilers": compilers,
         "env": inherited(std::env::vars_os()),
-    })
+    }))
 }
 
 /// How many jobs run at once does not change what they build.
@@ -215,7 +248,9 @@ fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<Strin
     })
     .filter(|(k, v)| !only_parallelism(k, v))
     .filter(|(k, _)| {
-        INHERITED.contains(&k.as_str()) || (k.starts_with("CMAKE_") && k != "CMAKE_PREFIX_PATH")
+        INHERITED.contains(&k.as_str())
+            || (k.starts_with("CMAKE_") && k != "CMAKE_PREFIX_PATH")
+            || k.starts_with("ac_cv_")
     })
     .collect()
 }
@@ -355,6 +390,10 @@ mod tests {
         let mut db = Database::new(t.path()).unwrap();
         let one = hash(&pkg(""), &db, t.path());
         db.add("gcc", "14", t.path(), &[]).unwrap();
+        // Name and version do not tell how this gcc was built.
+        let unknown = compute(&pkg(""), &db, t.path(), false, &json!("host")).unwrap_err();
+        assert!(unknown.contains("gcc"), "{unknown}");
+        db.set_build_id("gcc", Some("one".into())).unwrap();
         assert_ne!(one, hash(&pkg(""), &db, t.path()));
     }
 
@@ -381,6 +420,8 @@ mod tests {
     #[test]
     fn the_compiler_is_asked_with_the_environment_of_the_build() {
         let env = [("CC".to_string(), "echo special".to_string())];
-        assert_eq!(host(&env)["cc"], "special --version");
+        assert_eq!(host(&env).unwrap()["compilers"][0], "special --version");
+        let nowhere = [("PATH".to_string(), "/nonexistent".to_string())];
+        assert!(host(&nowhere).unwrap_err().contains("no compiler"));
     }
 }

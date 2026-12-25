@@ -12,7 +12,7 @@ use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
 use crate::core::resolver;
 use crate::ops::build::{build_env_with_package, log_path};
-use crate::ops::cache::{undeclared_libraries, Cache};
+use crate::ops::cache::{foreign_libraries, Cache};
 use crate::ops::install::install_package;
 use crate::ops::link;
 use crate::ui;
@@ -110,12 +110,11 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
         if !is_meta {
             // Checked with and without a cache: what is built on top of this package
             // must not count as identified either.
-            let undeclared = undeclared_libraries(pkg, &install_dir(pkg, opts.prefix), db);
-            if !undeclared.is_empty() {
-                id = Err(format!(
-                    "it uses libraries of packages it does not declare: {}",
-                    undeclared.join(", ")
-                ));
+            if let Some(reason) = foreign_libraries(pkg, &install_dir(pkg, opts.prefix), db) {
+                id = Err(reason);
+                // The next build starts from fresh sources: once that library is
+                // gone, nothing would show that this tree was built with it.
+                let _ = std::fs::remove_file(tree_marker(pkg, opts.prefix));
             }
         }
         db.set_build_id(&pkg.name, id.as_ref().ok().map(|i| i.hash.clone()))?;
@@ -152,6 +151,12 @@ fn install_dir(pkg: &Package, prefix: &Path) -> PathBuf {
         .join(format!("{}-{}", pkg.name, pkg.version))
 }
 
+/// Records which build the kept source and build trees belong to.
+fn tree_marker(pkg: &Package, prefix: &Path) -> PathBuf {
+    let name = format!(".{}-{}.identity", pkg.name, pkg.version);
+    prefix.join("sources").join(name)
+}
+
 /// Removes the source and build trees left by a build with another identity.
 ///
 /// They are kept so that a failed build can be retried, but `make` in a tree made
@@ -160,7 +165,7 @@ fn install_dir(pkg: &Package, prefix: &Path) -> PathBuf {
 fn discard_other_tree(pkg: &Package, prefix: &Path, id: Option<&Identity>) -> Result<()> {
     let tree = format!("{}-{}", pkg.name, pkg.version);
     let sources = prefix.join("sources");
-    let marker = sources.join(format!(".{tree}.identity"));
+    let marker = tree_marker(pkg, prefix);
     let Some(id) = id else {
         // Without an identity the tree is reused as it is, and vouches for nothing.
         let _ = std::fs::remove_file(&marker);

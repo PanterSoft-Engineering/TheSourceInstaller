@@ -30,8 +30,9 @@ A build is only reused when everything that decides its result is the same:
 - the checksum of its source
 - the builds of all its dependencies
 - the **TSI prefix path**, because programs contain absolute paths
-- operating system, system libraries and compiler version
-- compiler settings in your environment, such as `CFLAGS`, `CPATH` or `MAKEFLAGS`
+- operating system, system libraries and compiler versions
+- compiler settings in your environment, such as `CFLAGS`, `CPATH` or `MAKEFLAGS` (the number of
+  parallel jobs does not count)
 
 So machines that share a cache need TSI at the same path, for example `/opt/tsi`, and the same OS
 release and compiler. `manifest.json` beside each cached build lists these inputs; compare two of
@@ -44,7 +45,9 @@ TSI prints `Not cached` with the reason when a package
 - has no source checksum (or, for git, no fixed commit), or depends on a package without one
 - uses a library that belongs to a package it does not declare as a dependency, or depends on such
   a package
-- was built against something installed by an older TSI, which did not record build identities.
+- uses a library of the machine that TSI did not install, for example one from Homebrew or apt.
+  Another machine may not have it
+- was built against, or with a compiler (gcc, clang, binutils), installed by an older TSI, which did not record build identities.
   Reinstall that dependency with `tsi install --force <package>`
 
 ## Different CPUs
@@ -60,6 +63,7 @@ not tune for the machine that builds them (`-march=native`). If a cached program
 **Whoever can write to the cache directory decides what gets installed from it.** Cached builds carry
 a checksum against damage, not a signature. Share a cache only among people and machines that trust
 each other: let CI write, and give everyone else read access.
+Without write access TSI uses the cache and quietly adds nothing.
 
 TSI never deletes from the cache. Every entry is one directory under `v1/`; delete any you no
 longer need.

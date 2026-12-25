@@ -29,7 +29,8 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
     crate::ops::uninstall::remove_symlinks_to_package(Path::new(&pkg.install_path), &main_install)?;
     link::create_symlinks(prev_path, &main_install).context("Link previous version")?;
 
-    db.add(name, &prev.version, prev_path, &pkg.dependencies)?;
+    let deps = prev.dependencies.as_ref().unwrap_or(&pkg.dependencies);
+    db.add(name, &prev.version, prev_path, deps)?;
     db.set_build_id(name, prev.build_id.clone())?;
     db.set_previous(
         name,
@@ -37,6 +38,7 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
             version: pkg.version.clone(),
             install_path: pkg.install_path.clone(),
             build_id: pkg.build_id.clone(),
+            dependencies: Some(pkg.dependencies.clone()),
         }),
     )?;
     Ok((pkg.version, prev.version))

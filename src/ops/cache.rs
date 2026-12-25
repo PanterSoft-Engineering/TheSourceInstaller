@@ -8,13 +8,13 @@
 //! write to the directory decides what gets installed from it.
 
 use crate::core::database::Database;
-use crate::core::identity::Identity;
+use crate::core::identity::{Identity, TOOLCHAIN};
 use crate::core::package::Package;
-use crate::util::sha256;
+use crate::util::{needed::needed_libraries, sha256};
 use anyhow::{bail, Context, Result};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -91,11 +91,17 @@ impl Cache {
         if entry.exists() && !replace {
             return Ok(());
         }
-        fs::create_dir_all(&self.dir).context("Create cache dir")?;
         // Built beside the final place and renamed, so a reader or an interrupted
         // write never leaves half an entry under the real name.
         let staging = Staging::new(&self.dir, &entry)?;
-        fs::create_dir_all(&staging.0)?;
+        match fs::create_dir_all(&staging.0) {
+            // Read access only, as recommended for everyone except CI.
+            Err(e) if read_only(&e) => {
+                log::info!("{} is read-only, not adding builds", self.dir.display());
+                return Ok(());
+            }
+            other => other.context("Create cache dir")?,
+        }
         let archive = staging.0.join(ARCHIVE);
         let gz = GzEncoder::new(fs::File::create(&archive)?, Compression::fast());
         let mut tar = tar::Builder::new(gz);
@@ -126,12 +132,21 @@ impl Cache {
     }
 }
 
+fn read_only(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+    matches!(e.kind(), PermissionDenied | ReadOnlyFilesystem)
+}
+
+/// Longer than packing or unpacking any build takes.
+const ABANDONED: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// A temporary sibling directory, removed on every way out unless it was renamed.
 struct Staging(PathBuf);
 
 impl Staging {
     fn new(parent: &Path, target: &Path) -> Result<Self> {
         let name = target.file_name().context("Target has no name")?;
+        remove_abandoned(parent);
         // The time keeps machines that share a network folder apart; process ids repeat.
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -144,38 +159,59 @@ impl Staging {
     }
 }
 
+/// Removes staging directories of runs that were killed before they could clean up.
+fn remove_abandoned(parent: &Path) {
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let old = || {
+            let changed = entry.metadata().and_then(|m| m.modified()).ok()?;
+            Some(changed.elapsed().ok()? > ABANDONED)
+        };
+        if name.starts_with('.') && name.ends_with(".tmp") && old().unwrap_or(false) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 impl Drop for Staging {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// Installed packages whose libraries `pkg` uses although nothing it depends on
-/// brings them in.
+/// Why this build may not run on a machine that restores it, or None.
 ///
 /// All builds share one prefix, so a configure script finds whatever happens to
-/// be installed. Such a build runs here, but on a machine that restores it from
-/// the cache the library is missing. It is found by looking for the library file
-/// names, which linkers write into the program as text. A name that appears for
-/// another reason keeps a build out of the cache, which is the safe mistake.
-pub fn undeclared_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Vec<String> {
+/// be installed there or on the machine. Such a build runs here, but where it is
+/// restored the library is missing.
+pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Option<String> {
     let mut declared = db.closure(pkg.dependencies.iter().chain(&pkg.build_dependencies));
     declared.insert(pkg.name.clone());
+    // The runtime of a compiler installed by TSI. Nobody declares it, but the
+    // identity covers it: a build is only restored where the same one is installed.
+    declared.extend(TOOLCHAIN.map(String::from));
 
-    let own = libraries(install_dir);
-    let mut foreign: Vec<(String, HashSet<String>)> = db
-        .list()
-        .iter()
-        .filter(|p| !declared.contains(&p.name))
-        .map(|p| {
-            let libs = libraries(Path::new(&p.install_path));
-            (p.name.clone(), libs.difference(&own).cloned().collect())
-        })
+    let own: HashSet<String> = WalkDir::new(install_dir)
+        .into_iter()
+        .flatten()
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_library_name(n))
         .collect();
+    let mut known = own.clone();
+    let mut undeclared: Vec<(String, HashSet<String>)> = Vec::new();
+    for p in db.list() {
+        let libs = libraries(Path::new(&p.install_path));
+        known.extend(libs.iter().cloned());
+        if !declared.contains(&p.name) {
+            undeclared.push((p.name.clone(), libs.difference(&own).cloned().collect()));
+        }
+    }
+    let prefix = install_dir.parent().and_then(Path::parent);
 
-    let mut found = Vec::new();
+    let (mut packages, mut host) = (Vec::new(), BTreeSet::new());
     for file in WalkDir::new(install_dir).into_iter().flatten() {
-        if foreign.is_empty() || !file.file_type().is_file() {
+        if !file.file_type().is_file() {
             continue;
         }
         let Ok(data) = fs::read(file.path()) else {
@@ -184,17 +220,80 @@ pub fn undeclared_libraries(pkg: &Package, install_dir: &Path, db: &Database) ->
         if !is_native(&data) {
             continue;
         }
+        host.extend(
+            needed_libraries(&data)
+                .into_iter()
+                .filter(|lib| is_from_host(lib, &known, prefix)),
+        );
+        // Not only the link entries: a program can also load a library by name.
+        // A name that appears for another reason keeps a build out of the cache,
+        // which is the safe mistake.
         let names = library_names(&data);
-        foreign.retain(|(name, libs)| {
+        undeclared.retain(|(name, libs)| {
             let hit = libs.iter().any(|l| names.contains(l.as_str()));
             if hit {
-                found.push(name.clone());
+                packages.push(name.clone());
             }
             !hit
         });
     }
-    found.sort();
-    found
+    packages.sort();
+    if !packages.is_empty() {
+        return Some(format!(
+            "it uses libraries of packages it does not declare: {}",
+            packages.join(", ")
+        ));
+    }
+    (!host.is_empty()).then(|| {
+        let host: Vec<String> = host.into_iter().collect();
+        format!(
+            "it uses libraries of this machine that TSI did not install: {}",
+            host.join(", ")
+        )
+    })
+}
+
+/// Whether a link entry is for a library that neither TSI nor the operating system
+/// itself (part of the identity) provides.
+fn is_from_host(lib: &str, known: &HashSet<String>, prefix: Option<&Path>) -> bool {
+    // glibc or musl, and what every compiler brings along.
+    const BASE: [&str; 20] = [
+        "ld-linux",
+        "ld-musl",
+        "ld64",
+        "libanl",
+        "libatomic",
+        "libc",
+        "libc.musl",
+        "libcrypt",
+        "libdl",
+        "libgcc_s",
+        "libgomp",
+        "libm",
+        "libmvec",
+        "libpthread",
+        "libquadmath",
+        "libresolv",
+        "librt",
+        "libstdc++",
+        "libutil",
+        "linux-vdso",
+    ];
+    if lib.starts_with('@') || lib.starts_with("/usr/lib/") || lib.starts_with("/System/") {
+        return false;
+    }
+    if prefix.is_some_and(|p| Path::new(lib).starts_with(p)) {
+        return false;
+    }
+    let name = lib.rsplit('/').next().unwrap_or(lib);
+    if lib.starts_with('/') && cfg!(target_os = "macos") {
+        return true;
+    }
+    !known.contains(name)
+        && !BASE.iter().any(|base| {
+            name.strip_prefix(base)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+        })
 }
 
 /// File names of the shared libraries in a package's lib directories.
@@ -236,6 +335,7 @@ fn library_names(data: &[u8]) -> HashSet<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::needed::tests::elf_needing;
 
     #[test]
     fn library_names_are_read_from_program_strings() {
@@ -273,8 +373,92 @@ mod tests {
         )
         .unwrap()[0]
             .clone();
-        assert_eq!(undeclared_libraries(&pkg, &app, &db), vec!["extra"]);
+        let reason = foreign_libraries(&pkg, &app, &db).unwrap();
+        assert!(reason.ends_with("does not declare: extra"), "{reason}");
         pkg.build_dependencies.push("extra".into());
-        assert!(undeclared_libraries(&pkg, &app, &db).is_empty());
+        assert_eq!(foreign_libraries(&pkg, &app, &db), None);
+
+        // A compiler's runtime library is used by everything it builds.
+        let gcc = t.path().join("gcc");
+        fs::create_dir_all(gcc.join("lib64")).unwrap();
+        fs::write(gcc.join("lib64/libstdc++.so.6"), "x").unwrap();
+        db.add("gcc", "14", &gcc, &[]).unwrap();
+        fs::write(app.join("bin/cxx"), elf_needing(&["libstdc++.so.6"])).unwrap();
+        assert_eq!(foreign_libraries(&pkg, &app, &db), None);
+    }
+
+    #[test]
+    fn libraries_of_the_machine_are_reported() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Database::new(&t.path().join("db")).unwrap();
+        let app = t.path().join("install/app-1");
+        fs::create_dir_all(app.join("lib/private")).unwrap();
+        fs::write(app.join("lib/private/libown.so.2"), "x").unwrap();
+        let pkg = crate::core::package::parse_package_file(r#"{"name":"app","version":"1"}"#)
+            .unwrap()[0]
+            .clone();
+        let base = ["libc.so.6", "ld-linux-x86-64.so.2", "libstdc++.so.6"];
+        let own = ["libown.so.2"];
+        fs::write(app.join("app"), elf_needing(&[&base[..], &own].concat())).unwrap();
+        assert_eq!(foreign_libraries(&pkg, &app, &db), None);
+
+        fs::write(app.join("app"), elf_needing(&["libcurl.so.4", "libc.so.6"])).unwrap();
+        let reason = foreign_libraries(&pkg, &app, &db).unwrap();
+        assert!(
+            reason.ends_with("did not install: libcurl.so.4"),
+            "{reason}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn homebrew_libraries_are_from_the_machine() {
+        let known = HashSet::from(["libz.1.dylib".to_string()]);
+        let host = |lib| is_from_host(lib, &known, Some(Path::new("/opt/tsi")));
+        // Also when TSI has a library of that name: the path decides.
+        assert!(host("/opt/homebrew/opt/zlib/lib/libz.1.dylib"));
+        assert!(!host("/opt/tsi/install/zlib-1.3/lib/libz.1.dylib"));
+        assert!(!host("/usr/lib/libz.1.dylib"));
+        assert!(!host("@rpath/libfoo.dylib"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_cache_is_no_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("cache/v1");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::create_dir(dir.join("root-may-write")).is_ok() {
+            return; // running as root
+        }
+        let pkg = crate::core::package::parse_package_file(r#"{"name":"app","version":"1"}"#)
+            .unwrap()[0]
+            .clone();
+        let id = Identity {
+            hash: "h".into(),
+            inputs: serde_json::Value::Null,
+        };
+        let stored = Cache::new(&t.path().join("cache")).store(&pkg, &id, t.path(), false);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        stored.unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn only_old_staging_directories_are_removed() {
+        let t = tempfile::tempdir().unwrap();
+        for name in [".old.1.2.tmp", ".new.1.2.tmp", "old-1-abc"] {
+            fs::create_dir(t.path().join(name)).unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - 2 * ABANDONED;
+        for name in [".old.1.2.tmp", "old-1-abc"] {
+            let dir = fs::File::open(t.path().join(name)).unwrap();
+            dir.set_modified(long_ago).unwrap();
+        }
+        remove_abandoned(t.path());
+        assert!(!t.path().join(".old.1.2.tmp").exists());
+        assert!(t.path().join(".new.1.2.tmp").exists() && t.path().join("old-1-abc").exists());
     }
 }

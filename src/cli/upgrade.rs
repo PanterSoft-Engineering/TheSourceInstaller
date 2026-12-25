@@ -142,6 +142,7 @@ fn upgrade_one(
             version: old.version,
             install_path: old.install_path,
             build_id: old.build_id,
+            dependencies: Some(old.dependencies),
         },
         opts.prefix,
         db,
