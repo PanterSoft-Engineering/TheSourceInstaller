@@ -150,33 +150,43 @@ fn edit_distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// Orders versions like `scripts/sort-versions.py` of tsi-packages does.
 fn semver_compare(a: &str, b: &str) -> std::cmp::Ordering {
-    let a_parts: Vec<&str> = a.split(&['.', '-', '_'][..]).collect();
-    let b_parts: Vec<&str> = b.split(&['.', '-', '_'][..]).collect();
-    for i in 0..a_parts.len().max(b_parts.len()) {
-        let a_val = a_parts.get(i);
-        let b_val = b_parts.get(i);
-        // A segment that's present but fails to parse (e.g. "rc1") is a
-        // pre-release identifier and must sort lower than a numeric/absent
-        // segment (which represents a genuine release), not be treated as
-        // an equal "0".
-        let a_nonnumeric = a_val.is_some_and(|s| s.parse::<u64>().is_err());
-        let b_nonnumeric = b_val.is_some_and(|s| s.parse::<u64>().is_err());
-        if a_nonnumeric != b_nonnumeric {
-            return if a_nonnumeric {
-                std::cmp::Ordering::Less
+    let (a, b) = (version_parts(a), version_parts(b));
+    // Where one version ends, the other's next part decides: a pre-release marker
+    // makes it older, anything else (`3.6` and `3.6a`, `1.2` and `1.2.1`) newer.
+    let end = (1, 0, String::new());
+    (0..a.len().max(b.len()))
+        .map(|i| a.get(i).unwrap_or(&end).cmp(b.get(i).unwrap_or(&end)))
+        .find(|o| o.is_ne())
+        .unwrap_or(std::cmp::Ordering::Equal)
+}
+
+/// Runs of digits and of letters as (rank, number, text). Ranks: 0 pre-release
+/// marker, 1 end of the version, 2 other letters, 3 number.
+fn version_parts(version: &str) -> Vec<(u8, u64, String)> {
+    let mut parts = Vec::new();
+    for token in version.split(['.', '-', '_', '+']) {
+        let mut rest = token;
+        while let Some(first) = rest.chars().next() {
+            let digits = first.is_ascii_digit();
+            let len = rest
+                .find(|c: char| c.is_ascii_digit() != digits)
+                .unwrap_or(rest.len());
+            let (chunk, tail) = rest.split_at(len);
+            rest = tail;
+            parts.push(if digits {
+                (3, chunk.parse().unwrap_or(u64::MAX), String::new())
             } else {
-                std::cmp::Ordering::Greater
-            };
-        }
-        let a_num: u64 = a_val.and_then(|s| s.parse().ok()).unwrap_or(0);
-        let b_num: u64 = b_val.and_then(|s| s.parse().ok()).unwrap_or(0);
-        match a_num.cmp(&b_num) {
-            std::cmp::Ordering::Equal => continue,
-            o => return o,
+                let text = chunk.to_lowercase();
+                // `2.1.0b1` is a beta, `3.6b` a release.
+                let marker = matches!(text.as_str(), "alpha" | "beta" | "pre" | "rc" | "dev")
+                    || (matches!(text.as_str(), "a" | "b") && !tail.is_empty());
+                (if marker { 0 } else { 2 }, 0, text)
+            });
         }
     }
-    std::cmp::Ordering::Equal
+    parts
 }
 
 #[cfg(test)]
@@ -189,5 +199,25 @@ mod semver_compare_tests {
             semver_compare("3.0.0", "3.0.0-rc1"),
             std::cmp::Ordering::Greater
         );
+    }
+
+    #[test]
+    fn letters_after_a_number_are_a_later_release_unless_they_mark_a_prerelease() {
+        let newest_first = [
+            "3.8a", "3.7c", "3.6a", "3.6", "3.6-rc2", "3.6-rc", "3.6b1", "3.5a", "3.5",
+        ];
+        let mut sorted = newest_first.to_vec();
+        sorted.reverse();
+        sorted.sort_by(|a, b| semver_compare(b, a));
+        assert_eq!(sorted, newest_first);
+        for (newer, older) in [
+            ("1.1.1w", "1.1.1"),
+            ("10.5p1", "10.4p2"),
+            ("2.1.0", "2.1.0b1"),
+            ("1.76.0", "1.76.0-pre1"),
+            ("1.10", "1.9"),
+        ] {
+            assert!(semver_compare(newer, older).is_gt(), "{newer} > {older}");
+        }
     }
 }
