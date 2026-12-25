@@ -19,7 +19,7 @@ pub fn run(args: RunArgs) -> Result<()> {
     let (program, rest) = args.command.split_first().context("No command given")?;
     let mut cmd = Command::new(program);
     cmd.args(rest)
-        .envs(dev_env(&prefix, |k| std::env::var(k).ok()));
+        .envs(dev_env(&prefix, |k| std::env::var_os(k))?);
 
     #[cfg(unix)]
     {

@@ -85,6 +85,7 @@ fn dry_run_lists_the_build_order_and_changes_nothing() {
     assert_eq!(stdout, "lib@1.0\napp@1.0\n");
     assert!(!f.prefix.join("install").exists());
     assert!(!f.prefix.join("sources").exists());
+    assert!(!f.prefix.join("db").exists());
 }
 
 #[test]
@@ -169,6 +170,106 @@ fn upgrade_names_the_packages_it_left_on_the_old_library() {
         stderr.contains("tsi install --force app@1.0\n"),
         "a build-time user must not be listed: {stderr}"
     );
+}
+
+#[test]
+fn replacing_a_library_and_its_user_together_warns_about_nothing() {
+    let f = Fixture::new();
+    f.publish("lib", &["2.0", "1.0"], &[], &[]);
+    f.publish("app", &["2.0", "1.0"], &["lib"], &[]);
+    f.ok(&["install", "lib@1.0", "app@1.0"]);
+
+    let (_, stderr) = f.ok(&["install", "lib@2.0", "app@2.0"]);
+    assert!(!stderr.contains("Built against the previous"), "{stderr}");
+}
+
+#[test]
+fn dry_run_sees_the_versions_planned_by_earlier_specs() {
+    let f = Fixture::new();
+    f.publish("lib", &["2.0", "1.0"], &[], &[]);
+    f.publish("app", &["1.0"], &["lib"], &[]);
+
+    let (stdout, _) = f.ok(&["install", "--dry-run", "app", "lib@1.0"]);
+    assert_eq!(stdout, "lib@2.0\napp@1.0\nlib@1.0  (replaces 2.0)\n");
+}
+
+#[test]
+fn a_failed_upgrade_still_names_what_the_replaced_library_affects() {
+    let f = Fixture::new();
+    f.publish("lib", &["1.0"], &[], &[]);
+    f.publish("app", &["1.0"], &["lib"], &[]);
+    f.ok(&["install", "app"]);
+    f.publish("lib", &["2.0", "1.0"], &[], &[]);
+    f.publish("app", &["2.0", "1.0"], &["lib"], &[]);
+    // Break app 2.0 only.
+    let def = f.prefix.join("packages/app.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&def).unwrap()).unwrap();
+    v["versions"][0]["build_commands"] = serde_json::json!(["false"]);
+    std::fs::write(&def, v.to_string()).unwrap();
+
+    let out = f.tsi(&["upgrade"]);
+    let err = text(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("Built against the previous lib: app@1.0\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn upgrade_order_follows_dependencies_through_current_packages() {
+    let f = Fixture::new();
+    f.publish("zlib", &["1.0"], &[], &[]);
+    f.publish("mid", &["1.0"], &["zlib"], &[]);
+    f.publish("app", &["1.0"], &["mid"], &[]);
+    f.ok(&["install", "app"]);
+    f.publish("zlib", &["2.0", "1.0"], &[], &[]);
+    f.publish("app", &["2.0", "1.0"], &["mid"], &[]);
+
+    let (_, stderr) = f.ok(&["upgrade", "app", "zlib"]);
+    let zlib = stderr.find("Upgrading zlib").unwrap();
+    assert!(zlib < stderr.find("Upgrading app").unwrap(), "{stderr}");
+}
+
+#[test]
+fn a_dependent_whose_version_is_gone_is_sent_to_upgrade() {
+    let f = Fixture::new();
+    f.publish("lib", &["1.0"], &[], &[]);
+    f.publish("app", &["1.0"], &["lib"], &[]);
+    f.ok(&["install", "app"]);
+    f.publish("lib", &["2.0"], &[], &[]);
+    f.publish("app", &["2.0"], &["lib"], &[]);
+
+    let (_, stderr) = f.ok(&["upgrade", "lib"]);
+    assert!(stderr.contains("tsi upgrade app\n"), "{stderr}");
+    assert!(!stderr.contains("--force app@1.0"), "{stderr}");
+}
+
+#[test]
+fn a_version_for_another_platform_does_not_stop_the_upgrade() {
+    let f = Fixture::new();
+    f.publish("app", &["1.0"], &[], &[]);
+    f.publish("elsewhere", &["1.0"], &[], &[]);
+    f.publish("other", &["1.0"], &[], &[]);
+    f.ok(&["install", "app", "elsewhere", "other"]);
+    f.publish("app", &["3.0", "2.0", "1.0"], &[], &[]);
+    f.publish("elsewhere", &["2.0"], &[], &[]);
+    f.publish("other", &["2.0", "1.0"], &[], &[]);
+    // app 3.0 and every version of elsewhere are for some other system.
+    for name in ["app", "elsewhere"] {
+        let def = f.prefix.join(format!("packages/{name}.json"));
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&def).unwrap()).unwrap();
+        v["versions"][0]["platforms"] = serde_json::json!(["plan9"]);
+        std::fs::write(&def, v.to_string()).unwrap();
+    }
+
+    let (_, stderr) = f.ok(&["upgrade"]);
+
+    assert!(stderr.contains("elsewhere has no version for this platform"));
+    assert_eq!(f.ok(&["run", "app"]).0, "2.0\n");
+    assert_eq!(f.ok(&["run", "other"]).0, "2.0\n");
 }
 
 #[test]

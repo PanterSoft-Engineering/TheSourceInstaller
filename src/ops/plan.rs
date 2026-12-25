@@ -7,7 +7,7 @@
 use crate::core::bootstrap;
 use crate::core::config::Config;
 use crate::core::database::Database;
-use crate::core::package::Package;
+use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
 use crate::core::resolver;
 use crate::ops::install::install_package;
@@ -109,18 +109,63 @@ pub fn runtime_dependents(name: &str, db: &Database, registry: &Registry) -> Vec
     specs
 }
 
-/// Tells the user which packages were linked against a version that is gone.
-pub fn warn_stale_dependents(replaced: &str, stale: &[String]) {
-    if stale.is_empty() {
-        return;
+/// Collects, over one command, which installed packages were built against a
+/// version that has been replaced. Report once at the end, also after a failure:
+/// a package still to be built in the same run is not out of step.
+#[derive(Default)]
+pub struct StaleDependents {
+    entries: Vec<(String, Vec<String>)>,
+}
+
+impl StaleDependents {
+    /// These packages were just built, so they link against what is installed now.
+    pub fn built(&mut self, packages: &[Package]) {
+        for (_, dependents) in &mut self.entries {
+            dependents.retain(|spec| {
+                let (name, _) = parse_package_spec(spec);
+                !packages.iter().any(|p| p.name == name)
+            });
+        }
     }
-    ui::output::warning(format!(
-        "Built against the previous {}: {}",
-        replaced,
-        stale.join(", ")
-    ));
-    ui::output::detail(format!(
-        "If they stop working, rebuild them:  tsi install --force {}",
-        stale.join(" ")
-    ));
+
+    /// The installed version of `name` was replaced by another one.
+    pub fn replaced(&mut self, name: &str, db: &Database, registry: &Registry) {
+        self.entries
+            .push((name.to_string(), runtime_dependents(name, db, registry)));
+    }
+
+    pub fn report(&self, registry: &Registry) {
+        // A version without a definition cannot be rebuilt, only upgraded.
+        let mut rebuild: Vec<&str> = Vec::new();
+        let mut upgrade: Vec<String> = Vec::new();
+        for (name, dependents) in self.entries.iter().filter(|(_, d)| !d.is_empty()) {
+            ui::output::warning(format!(
+                "Built against the previous {}: {}",
+                name,
+                dependents.join(", ")
+            ));
+            for spec in dependents {
+                let (dependent, _) = parse_package_spec(spec);
+                if registry.get(spec).is_some() {
+                    if !rebuild.contains(&spec.as_str()) {
+                        rebuild.push(spec);
+                    }
+                } else if registry.get(&dependent).is_some() && !upgrade.contains(&dependent) {
+                    upgrade.push(dependent);
+                }
+            }
+        }
+        if !rebuild.is_empty() {
+            ui::output::detail(format!(
+                "If they stop working, rebuild them:  tsi install --force {}",
+                rebuild.join(" ")
+            ));
+        }
+        if !upgrade.is_empty() {
+            ui::output::detail(format!(
+                "No definition for the installed version, so upgrade:  tsi upgrade {}",
+                upgrade.join(" ")
+            ));
+        }
+    }
 }

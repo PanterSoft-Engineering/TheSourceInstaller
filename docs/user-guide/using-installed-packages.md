@@ -35,6 +35,8 @@ This sets, keeping any values you already have:
 it runs. `LD_LIBRARY_PATH` is left alone on purpose: it would also change which libraries your
 system's own programs load.
 
+On Windows, `tsi env` works only with `--json`; use `tsi run` there.
+
 For editors and scripts, `tsi env --json` prints the same variables as a JSON object.
 
 ## In CI

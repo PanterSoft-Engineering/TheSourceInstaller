@@ -4,10 +4,11 @@ use crate::core::lockfile::{verify_entry, LockFile};
 use crate::core::package::Package;
 use crate::core::registry::Registry;
 use crate::core::resolver;
-use crate::ops::plan::{self, ExecuteOptions};
+use crate::ops::plan::{self, ExecuteOptions, StaleDependents};
 use crate::ui;
 use anyhow::Result;
 use clap::Args;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
@@ -75,9 +76,14 @@ pub fn run(args: InstallArgs) -> Result<()> {
     };
     let mut total_installed = 0usize;
     let mut last_pkg: Option<(String, String)> = None;
-    for spec in &specs {
-        total_installed += install_spec(&ctx, spec, &mut db, &mut last_pkg)?;
-    }
+    let mut stale = StaleDependents::default();
+    let result: Result<()> = specs.iter().try_for_each(|spec| {
+        total_installed += install_spec(&ctx, spec, &mut db, &mut last_pkg, &mut stale)?;
+        Ok(())
+    });
+    // Also after a failure: the versions replaced before it stay replaced.
+    stale.report(&registry);
+    result?;
 
     ui::output::section("Summary");
     ui::output::detail(format!(
@@ -163,6 +169,7 @@ fn install_spec(
     spec: &str,
     db: &mut Database,
     last_pkg: &mut Option<(String, String)>,
+    stale: &mut StaleDependents,
 ) -> Result<usize> {
     let mut installed = db.installed_set();
     let (root_name, root_version) = crate::core::package::parse_package_spec(spec);
@@ -213,13 +220,13 @@ fn install_spec(
             verbose: ctx.verbose,
         },
     )?;
+    stale.built(&order);
     if let Some(p) = order.last() {
         *last_pkg = Some((p.name.clone(), p.version.clone()));
     }
     if let Some(old_path) = replace_old {
         crate::ops::uninstall::remove_old_install(&old_path, ctx.prefix)?;
-        let stale = plan::runtime_dependents(&root_name, db, ctx.registry);
-        plan::warn_stale_dependents(&root_name, &stale);
+        stale.replaced(&root_name, db, ctx.registry);
     }
     Ok(order.len())
 }
@@ -227,11 +234,16 @@ fn install_spec(
 /// Prints the packages the given specs would build. Later specs see the earlier
 /// ones as installed, exactly as a real run would.
 fn dry_run(specs: &[String], registry: &Registry, db: &Database, force: bool) -> Result<()> {
-    let mut installed = db.installed_set();
+    let mut versions: HashMap<String, String> = db
+        .list()
+        .iter()
+        .map(|i| (i.name.clone(), i.version.clone()))
+        .collect();
     let mut total = 0usize;
     for spec in specs {
         let (name, version) = crate::core::package::parse_package_spec(spec);
-        let old = db.get(&name).map(|i| i.version.as_str());
+        let mut installed: HashSet<String> = versions.keys().cloned().collect();
+        let old = versions.get(&name);
         if force || old.is_some_and(|old| replaces_installed(version.as_deref(), old)) {
             installed.remove(&name);
         }
@@ -240,8 +252,8 @@ fn dry_run(specs: &[String], registry: &Registry, db: &Database, force: bool) ->
                 ui::output::section("Would build, in this order:");
             }
             let mut notes = Vec::new();
-            if let Some(old) = db.get(&pkg.name) {
-                notes.push(format!("replaces {}", old.version));
+            if let Some(old) = versions.get(&pkg.name) {
+                notes.push(format!("replaces {old}"));
             }
             if pkg.source.is_unverified_download() {
                 notes.push("no checksum".to_string());
@@ -252,7 +264,7 @@ fn dry_run(specs: &[String], registry: &Registry, db: &Database, force: bool) ->
                 format!("  ({})", notes.join(", "))
             };
             println!("{}{}", pkg.spec(), notes);
-            installed.insert(pkg.name);
+            versions.insert(pkg.name, pkg.version);
             total += 1;
         }
     }

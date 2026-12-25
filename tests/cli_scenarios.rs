@@ -397,3 +397,23 @@ fn a_build_that_installs_nothing_is_not_a_success() {
         combined(&out)
     );
 }
+
+#[test]
+fn doctor_finds_the_bootstrapped_toolchain_where_it_is_installed() {
+    let temp = tempfile::tempdir().unwrap();
+    let pkgs: Vec<(&str, &[&str])> = tsi::core::bootstrap::BOOTSTRAP_PACKAGES
+        .iter()
+        .map(|name| (*name, &[] as &[&str]))
+        .collect();
+    seed_db(temp.path(), &pkgs);
+    let bin = temp.path().join("install").join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for tool in ["gcc", "make", "tar", "patch"] {
+        std::fs::write(bin.join(tool), "").unwrap();
+    }
+
+    let text = combined(&tsi(temp.path(), &["doctor"]));
+    for tool in ["gcc", "make", "tar", "patch"] {
+        assert!(text.contains(&format!("TSI {tool} found at")), "{text}");
+    }
+}

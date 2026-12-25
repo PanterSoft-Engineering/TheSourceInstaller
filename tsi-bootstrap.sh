@@ -468,7 +468,9 @@ main() {
 
     PATH_PROFILE=""
     log_info ""
-    # Two directories: the programs tsi installs, and tsi itself.
+    # Two directories: the programs tsi installs, and tsi itself. Both must exist:
+    # fish_add_path skips directories that do not.
+    mkdir -p "$PREFIX/install/bin"
     if setup_path "$PREFIX/install/bin" && setup_path "$PREFIX/bin"; then
         log_info "TSI installed successfully!"
         if [ -n "$PATH_PROFILE" ]; then

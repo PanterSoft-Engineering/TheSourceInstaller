@@ -105,7 +105,9 @@ _tsi() {
             ;;
 
         info)
-            if [[ ${cur} == *@ ]]; then
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--json --prefix" -- ${cur}))
+            elif [[ ${cur} == *@ ]]; then
                 local pkg_name="${cur%@}"
                 local repo_dir="${HOME}/.tsi/packages"
                 if [ -d "$repo_dir" ] && [ -n "$pkg_name" ]; then
@@ -308,7 +310,7 @@ _tsi() {
                 COMPREPLY=($(compgen -d -- ${cur}))
                 return 0
             elif [[ ${cur} == -* ]]; then
-                COMPREPLY=($(compgen -W "--prefix" -- ${cur}))
+                COMPREPLY=($(compgen -W "--json --prefix" -- ${cur}))
                 return 0
             else
                 local repo_dir="${HOME}/.tsi/packages"

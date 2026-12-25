@@ -50,7 +50,6 @@ fn read_db_file(path: &Path) -> Result<Vec<InstalledPackage>> {
 
 impl Database {
     pub fn new(db_dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(db_dir).context("Failed to create database directory")?;
         let path = db_dir.join("installed.json");
         let packages = read_db_file(&path)?;
         Ok(Self { path, packages })
@@ -67,6 +66,11 @@ impl Database {
             installed: self.packages.clone(),
         };
         let json = serde_json::to_string_pretty(&db).context("Failed to serialize database")?;
+        // Created on the first write, so commands that only read leave no trace and
+        // work on a read-only prefix.
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).context("Failed to create database directory")?;
+        }
         // Write-then-rename: a crash or full disk mid-write must not leave a truncated
         // installed.json behind, which would lose the record of every installed package.
         let tmp = self.path.with_extension("json.tmp");
