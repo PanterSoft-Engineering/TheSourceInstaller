@@ -217,6 +217,7 @@ fn install_spec(
             prefix: ctx.prefix,
             config: ctx.config,
             force: ctx.force,
+            rebuild: ctx.force,
             verbose: ctx.verbose,
         },
     )?;

@@ -57,6 +57,7 @@ nav:
   - User Guide:
     - Package Management: user-guide/package-management.md
     - Using Installed Packages: user-guide/using-installed-packages.md
+    - Build Cache: user-guide/build-cache.md
     - Package Format: user-guide/package-format.md
     - External Packages: user-guide/external-packages.md
     - Version Discovery: user-guide/version-discovery.md

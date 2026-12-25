@@ -71,6 +71,7 @@ pub fn run(args: UpgradeArgs) -> Result<()> {
                     prefix: &prefix,
                     config: &config,
                     force: true,
+                    rebuild: false,
                     verbose: args.verbose,
                 },
                 &mut stale,
@@ -140,6 +141,8 @@ fn upgrade_one(
         PreviousVersion {
             version: old.version,
             install_path: old.install_path,
+            build_id: old.build_id,
+            dependencies: Some(old.dependencies),
         },
         opts.prefix,
         db,

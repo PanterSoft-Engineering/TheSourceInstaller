@@ -15,7 +15,7 @@ pub struct RunArgs {
 
 /// Runs the command and exits with its status, so scripts see the real result.
 pub fn run(args: RunArgs) -> Result<()> {
-    let prefix = std::path::absolute(platform::resolve_prefix(args.prefix.as_deref()))?;
+    let prefix = platform::resolve_prefix(args.prefix.as_deref());
     let (program, rest) = args.command.split_first().context("No command given")?;
     let mut cmd = Command::new(program);
     cmd.args(rest)

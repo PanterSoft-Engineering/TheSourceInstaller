@@ -332,7 +332,12 @@ fn resolve_patch_path(patch: &str, source_dir: &Path, prefix_install: &Path) -> 
     p.to_path_buf()
 }
 
-fn build_env_with_package(prefix: &Path, pkg: &Package, isolated: bool) -> Vec<(String, String)> {
+/// The environment of every build step of `pkg`. `prefix` is the shared install directory.
+pub(crate) fn build_env_with_package(
+    prefix: &Path,
+    pkg: &Package,
+    isolated: bool,
+) -> Vec<(String, String)> {
     let install_prefix = prefix.to_string_lossy().to_string();
     let mut env = build_env_base(prefix, isolated);
     for (k, v) in &pkg.env {

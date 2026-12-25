@@ -52,6 +52,8 @@ fn upgrade(prefix: &Path, db: &mut Database, name: &str, new_version: &str) {
         PreviousVersion {
             version: old.version,
             install_path: old.install_path,
+            build_id: old.build_id,
+            dependencies: Some(old.dependencies),
         },
         prefix,
         db,
@@ -173,4 +175,18 @@ fn old_database_without_previous_field_loads() {
     .unwrap();
     let db = Database::new(&db_dir).unwrap();
     assert!(db.get("foo").unwrap().previous.is_none());
+}
+
+#[test]
+fn rollback_brings_back_the_dependencies_of_that_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let prefix = temp.path();
+    let mut db = Database::new(&prefix.join("db")).unwrap();
+    let v1 = install(prefix, &mut db, "foo", "1.0");
+    db.add("foo", "1.0", &v1, &["openssl".into()]).unwrap();
+    upgrade(prefix, &mut db, "foo", "2.0"); // depends on nothing
+    rollback::rollback_package("foo", prefix, &mut db).unwrap();
+    assert_eq!(db.get("foo").unwrap().dependencies, ["openssl"]);
+    rollback::rollback_package("foo", prefix, &mut db).unwrap();
+    assert!(db.get("foo").unwrap().dependencies.is_empty());
 }

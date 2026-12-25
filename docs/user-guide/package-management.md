@@ -158,6 +158,9 @@ TSI_JOBS=4 tsi install curl    # cap at four jobs
 TSI_JOBS=1 tsi install curl    # serial
 ```
 
+To compile each package only once for several machines, share a
+[build cache](build-cache.md).
+
 Reach for `TSI_JOBS=1` when a build fails and you need to read the error: a
 parallel build interleaves output from every job, and the failing command's
 message is rarely the last thing printed. It is also worth trying when a package

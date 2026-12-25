@@ -7,14 +7,18 @@
 use crate::core::bootstrap;
 use crate::core::config::Config;
 use crate::core::database::Database;
+use crate::core::identity::{self, Identity};
 use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
 use crate::core::resolver;
+use crate::ops::build::{build_env_with_package, log_path};
+use crate::ops::cache::{foreign_libraries, Cache};
 use crate::ops::install::install_package;
+use crate::ops::link;
 use crate::ui;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The packages to build for `spec`, dependencies first, leaving out everything
 /// in `installed`. Fails when one of them does not support this machine, before
@@ -42,12 +46,16 @@ pub fn ensure_supported(packages: &[Package]) -> Result<()> {
 pub struct ExecuteOptions<'a> {
     pub prefix: &'a Path,
     pub config: &'a Config,
+    /// Replace what is installed, and start from fresh sources.
     pub force: bool,
+    /// Build even when the cache has this build (`tsi install --force`).
+    pub rebuild: bool,
     pub verbose: bool,
 }
 
 /// Fetches, builds, links and records every package of a plan, in order.
 pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -> Result<()> {
+    let cache = opts.config.cache_dir().map(|dir| Cache::new(&dir));
     for pkg in packages {
         // Checked per package: the toolchain may become complete along the way.
         let isolated = opts.config.strict_isolation
@@ -55,6 +63,28 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             && !bootstrap::is_bootstrap_package(&pkg.name);
 
         let is_meta = pkg.build_system == "meta";
+        let env = build_env_with_package(&opts.prefix.join("install"), pkg, isolated);
+        let mut id = identity::of(pkg, db, opts.prefix, isolated, &env);
+        let mut damaged = false;
+        if let (Some(cache), Ok(id), false) = (&cache, &id, is_meta || opts.rebuild) {
+            match restore(cache, pkg, id, db, opts.prefix) {
+                Ok(true) => {
+                    ui::output::section(format!(
+                        "Restored {} {} from cache",
+                        pkg.name, pkg.version
+                    ));
+                    continue;
+                }
+                Ok(false) => {}
+                // A cache that cannot be read is a missing convenience, not a reason to
+                // fail: build, and put a good copy in its place.
+                Err(e) => {
+                    ui::output::warning(format!("Cannot use the cached {}: {e:#}", pkg.spec()));
+                    damaged = true;
+                }
+            }
+        }
+
         if is_meta {
             // Nothing is fetched or built, so saying so beats printing
             // "Fetching ... (git)" for a package that has no source at all.
@@ -73,7 +103,36 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             }
             ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
         }
+        if !is_meta {
+            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)?;
+        }
         install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose)?;
+        if !is_meta {
+            // Checked with and without a cache: what is built on top of this package
+            // must not count as identified either.
+            if let Some(reason) = foreign_libraries(pkg, &install_dir(pkg, opts.prefix), db) {
+                id = Err(reason);
+                // The next build starts from fresh sources: once that library is
+                // gone, nothing would show that this tree was built with it.
+                let _ = std::fs::remove_file(tree_marker(pkg, opts.prefix));
+            }
+        }
+        db.set_build_id(&pkg.name, id.as_ref().ok().map(|i| i.hash.clone()))?;
+        if let (Some(cache), false) = (&cache, is_meta) {
+            let stored = id.and_then(|id| {
+                cache
+                    .store(
+                        pkg,
+                        &id,
+                        &install_dir(pkg, opts.prefix),
+                        opts.rebuild || damaged,
+                    )
+                    .map_err(|e| format!("{e:#}"))
+            });
+            if let Err(reason) = stored {
+                ui::output::warning(format!("Not cached: {}: {reason}", pkg.spec()));
+            }
+        }
         if !is_meta {
             ui::output::section(format!(
                 "Linked {} {} into {}",
@@ -84,6 +143,95 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
         }
     }
     Ok(())
+}
+
+fn install_dir(pkg: &Package, prefix: &Path) -> PathBuf {
+    prefix
+        .join("install")
+        .join(format!("{}-{}", pkg.name, pkg.version))
+}
+
+/// Removes a tree with write-protected directories, as Go's module cache has.
+fn remove_read_only(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    for entry in walkdir::WalkDir::new(dir).into_iter().flatten() {
+        use std::os::unix::fs::PermissionsExt;
+        if entry.file_type().is_dir() {
+            std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    std::fs::remove_dir_all(dir)
+}
+
+/// Records which build the kept source and build trees belong to.
+fn tree_marker(pkg: &Package, prefix: &Path) -> PathBuf {
+    let name = format!(".{}-{}.identity", pkg.name, pkg.version);
+    prefix.join("sources").join(name)
+}
+
+/// Removes the source and build trees left by a build with another identity.
+///
+/// They are kept so that a failed build can be retried, but `make` in a tree made
+/// with other flags, patches or sources may find everything up to date and
+/// install the old result under the new identity.
+///
+/// The installed packages count as well: a failed build may already have linked
+/// against one that nobody declared, and that is uninstalled before the retry.
+fn discard_other_tree(
+    pkg: &Package,
+    prefix: &Path,
+    id: Option<&Identity>,
+    db: &Database,
+) -> Result<()> {
+    let tree = format!("{}-{}", pkg.name, pkg.version);
+    let sources = prefix.join("sources");
+    let marker = tree_marker(pkg, prefix);
+    let Some(id) = id else {
+        // Without an identity the tree is reused as it is, and vouches for nothing.
+        let _ = std::fs::remove_file(&marker);
+        return Ok(());
+    };
+    let mut installed: Vec<&str> = db.list().iter().map(|p| p.install_path.as_str()).collect();
+    installed.sort();
+    let state = format!("{}\n{}\n", id.hash, installed.join("\n"));
+    if std::fs::read_to_string(&marker).is_ok_and(|kept| kept == state) {
+        return Ok(());
+    }
+    for dir in [sources.join(&tree), prefix.join("build").join(&tree)] {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .or_else(|_| remove_read_only(&dir))
+                .with_context(|| format!("Remove outdated {}", dir.display()))?;
+        }
+    }
+    std::fs::create_dir_all(&sources).context("Create sources dir")?;
+    std::fs::write(&marker, state).context("Record the identity of the source tree")
+}
+
+/// Installs `pkg` from the cache. `Ok(false)` when the cache does not have it.
+fn restore(
+    cache: &Cache,
+    pkg: &Package,
+    id: &Identity,
+    db: &mut Database,
+    prefix: &Path,
+) -> Result<bool> {
+    let install_dir = install_dir(pkg, prefix);
+    if !cache.restore(pkg, id, &install_dir)? {
+        return Ok(false);
+    }
+    link::create_symlinks(&install_dir, &prefix.join("install"))?;
+    let deps: Vec<String> = pkg
+        .dependencies
+        .iter()
+        .chain(&pkg.build_dependencies)
+        .cloned()
+        .collect();
+    db.add(&pkg.name, &pkg.version, &install_dir, &deps)?;
+    db.set_build_id(&pkg.name, Some(id.hash.clone()))?;
+    // The log of an earlier failed build; the package works now.
+    let _ = std::fs::remove_file(log_path(prefix, &pkg.name));
+    Ok(true)
 }
 
 /// Installed packages that need `name` at run time, as `name@version` specs.
@@ -167,5 +315,25 @@ impl StaleDependents {
                 upgrade.join(" ")
             ));
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn write_protected_trees_are_removed() {
+        let t = tempfile::tempdir().unwrap();
+        let tree = t.path().join("tree");
+        std::fs::create_dir_all(tree.join("mod/pkg")).unwrap();
+        std::fs::write(tree.join("mod/pkg/file"), "x").unwrap();
+        for dir in ["mod/pkg", "mod"] {
+            std::fs::set_permissions(tree.join(dir), std::fs::Permissions::from_mode(0o555))
+                .unwrap();
+        }
+        remove_read_only(&tree).unwrap();
+        assert!(!tree.exists());
     }
 }

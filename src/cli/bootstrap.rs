@@ -57,6 +57,7 @@ pub fn run(args: BootstrapArgs) -> Result<()> {
                 prefix: &prefix,
                 config: &config,
                 force: false,
+                rebuild: false,
                 verbose: args.verbose,
             },
         )?;

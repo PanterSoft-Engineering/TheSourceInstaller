@@ -1,6 +1,7 @@
 //! Operations: fetch sources, build, install, link, uninstall.
 
 pub mod build;
+pub mod cache;
 pub mod env;
 pub mod fetch;
 pub mod install;
