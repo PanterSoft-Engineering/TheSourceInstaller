@@ -56,14 +56,18 @@ impl Fixture {
 
     /// Every build of the package appends a line to `built.log`.
     fn publish(&self, name: &str, deps: &[&str], commands: &[&str]) {
+        self.publish_version(name, "1", deps, commands);
+    }
+
+    fn publish_version(&self, name: &str, version: &str, deps: &[&str], commands: &[&str]) {
         let log = self.root.join("built.log");
         let mut all = vec![format!("echo {name} >> {}", log.display())];
         all.extend(commands.iter().map(|c| c.to_string()));
         let def = serde_json::json!({
-            "name": name, "version": "1",
+            "name": name, "version": version,
             "source": {
                 "type": "tarball",
-                "url": format!("http://127.0.0.1:{}/{name}-1.tar.gz", self.port),
+                "url": format!("http://127.0.0.1:{}/{name}-{version}.tar.gz", self.port),
                 "sha256": self.sha256,
             },
             "dependencies": deps,
@@ -195,6 +199,52 @@ fn a_damaged_entry_is_built_again() {
     assert!(text.contains("is damaged"), "{text}");
     assert_eq!(f.built().len(), 2);
     works(&f, "tool");
+
+    // The good copy replaced it, so the next machine restores.
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    assert_eq!(f.built().len(), 2);
+}
+
+#[test]
+fn upgrade_restores_too() {
+    let f = Fixture::new();
+    f.publish_version("tool", "2", &[], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+
+    f.publish("tool", &[], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    f.publish_version("tool", "2", &[], &[TOOL]);
+    f.run(
+        &["update", "--local", f.root.join("defs").to_str().unwrap()],
+        &f.cache(),
+    );
+    let text = f.run(&["upgrade", "tool"], &f.cache());
+    assert!(text.contains("Restored tool 2 from cache"), "{text}");
+    assert_eq!(f.built().len(), 2);
+}
+
+#[test]
+fn a_changed_definition_does_not_reuse_the_old_tree() {
+    let f = Fixture::new();
+    // Like make: does nothing when the result is already in the source tree.
+    let build = |text: &str| {
+        format!("test -f out || echo {text} > out; mkdir -p $TSI_INSTALL_DIR/share && cp out $TSI_INSTALL_DIR/share/out")
+    };
+    f.publish("tool", &[], &[&build("old")]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    f.run(&["uninstall", "tool"], &f.cache());
+    f.publish("tool", &[], &[&build("new")]);
+    f.run(
+        &["update", "--local", f.root.join("defs").to_str().unwrap()],
+        &f.cache(),
+    );
+    f.run(&["install", "tool"], &f.cache());
+    let out = std::fs::read_to_string(f.prefix().join("install/share/out")).unwrap();
+    assert_eq!(out, "new\n");
 }
 
 #[test]
@@ -210,6 +260,14 @@ fn a_build_that_uses_an_undeclared_library_stays_out() {
     f.run(&["install", "low"], &f.cache());
     let text = f.run(&["install", "leaky"], &f.cache());
     assert!(text.contains("does not declare: low"), "{text}");
+    // Neither is what is built on top of it.
+    f.publish("above", &["leaky"], &[TOOL]);
+    f.run(
+        &["update", "--local", f.root.join("defs").to_str().unwrap()],
+        &f.cache(),
+    );
+    let text = f.run(&["install", "above"], &f.cache());
+    assert!(text.contains("leaky has no build identity"), "{text}");
     let cached: Vec<String> = std::fs::read_dir(f.cache().join("v1"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

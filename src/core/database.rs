@@ -1,6 +1,7 @@
+use crate::core::package::parse_package_spec;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 const SCHEMA_VERSION: u32 = 1;
@@ -10,6 +11,8 @@ const SCHEMA_VERSION: u32 = 1;
 pub struct PreviousVersion {
     pub version: String,
     pub install_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -159,6 +162,22 @@ impl Database {
 
     pub fn list(&self) -> &[InstalledPackage] {
         &self.packages
+    }
+
+    /// Everything `specs` bring in, followed through the installed packages. A name
+    /// that is not installed is part of the result but leads nowhere.
+    pub fn closure<'a>(&self, specs: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let mut todo: Vec<String> = specs.cloned().collect();
+        while let Some(spec) = todo.pop() {
+            let (name, _) = parse_package_spec(&spec);
+            if names.insert(name.clone()) {
+                if let Some(p) = self.get(&name) {
+                    todo.extend(p.dependencies.iter().cloned());
+                }
+            }
+        }
+        names
     }
 
     /// Names of installed packages that depend on `name`. Removing `name` while this is

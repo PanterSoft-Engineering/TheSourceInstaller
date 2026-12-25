@@ -52,6 +52,7 @@ fn upgrade(prefix: &Path, db: &mut Database, name: &str, new_version: &str) {
         PreviousVersion {
             version: old.version,
             install_path: old.install_path,
+            build_id: old.build_id,
         },
         prefix,
         db,

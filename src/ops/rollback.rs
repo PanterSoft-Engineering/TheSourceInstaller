@@ -30,11 +30,13 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
     link::create_symlinks(prev_path, &main_install).context("Link previous version")?;
 
     db.add(name, &prev.version, prev_path, &pkg.dependencies)?;
+    db.set_build_id(name, prev.build_id.clone())?;
     db.set_previous(
         name,
         Some(PreviousVersion {
             version: pkg.version.clone(),
             install_path: pkg.install_path.clone(),
+            build_id: pkg.build_id.clone(),
         }),
     )?;
     Ok((pkg.version, prev.version))

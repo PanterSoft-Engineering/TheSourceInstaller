@@ -9,7 +9,7 @@
 
 use crate::core::database::Database;
 use crate::core::identity::Identity;
-use crate::core::package::{parse_package_spec, Package};
+use crate::core::package::Package;
 use crate::util::sha256;
 use anyhow::{bail, Context, Result};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
@@ -57,7 +57,7 @@ impl Cache {
         let entry = self.entry(pkg, &id.hash);
         let manifest = match fs::read_to_string(entry.join(MANIFEST)) {
             Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(_) if !entry.exists() => return Ok(false),
             Err(e) => return Err(e).context("Read cache manifest"),
         };
         let manifest: Manifest = serde_json::from_str(&manifest).context("Parse cache manifest")?;
@@ -159,21 +159,8 @@ impl Drop for Staging {
 /// names, which linkers write into the program as text. A name that appears for
 /// another reason keeps a build out of the cache, which is the safe mistake.
 pub fn undeclared_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Vec<String> {
-    let mut declared: HashSet<String> = HashSet::from([pkg.name.clone()]);
-    let mut todo: Vec<String> = pkg
-        .dependencies
-        .iter()
-        .chain(&pkg.build_dependencies)
-        .cloned()
-        .collect();
-    while let Some(spec) = todo.pop() {
-        let (name, _) = parse_package_spec(&spec);
-        if let Some(p) = db.get(&name) {
-            if declared.insert(name) {
-                todo.extend(p.dependencies.iter().cloned());
-            }
-        }
-    }
+    let mut declared = db.closure(pkg.dependencies.iter().chain(&pkg.build_dependencies));
+    declared.insert(pkg.name.clone());
 
     let own = libraries(install_dir);
     let mut foreign: Vec<(String, HashSet<String>)> = db

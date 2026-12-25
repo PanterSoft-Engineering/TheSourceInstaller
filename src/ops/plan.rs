@@ -11,13 +11,14 @@ use crate::core::identity::{self, Identity};
 use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
 use crate::core::resolver;
+use crate::ops::build::{build_env_with_package, log_path};
 use crate::ops::cache::{undeclared_libraries, Cache};
 use crate::ops::install::install_package;
 use crate::ops::link;
 use crate::ui;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The packages to build for `spec`, dependencies first, leaving out everything
 /// in `installed`. Fails when one of them does not support this machine, before
@@ -45,7 +46,10 @@ pub fn ensure_supported(packages: &[Package]) -> Result<()> {
 pub struct ExecuteOptions<'a> {
     pub prefix: &'a Path,
     pub config: &'a Config,
+    /// Replace what is installed, and start from fresh sources.
     pub force: bool,
+    /// Build even when the cache has this build (`tsi install --force`).
+    pub rebuild: bool,
     pub verbose: bool,
 }
 
@@ -59,13 +63,28 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             && !bootstrap::is_bootstrap_package(&pkg.name);
 
         let is_meta = pkg.build_system == "meta";
-        let id = identity::of(pkg, db, opts.prefix, isolated);
-        if let (Some(cache), Ok(id), false) = (&cache, &id, is_meta || opts.force) {
-            if restore(cache, pkg, id, db, opts.prefix)? {
-                ui::output::section(format!("Restored {} {} from cache", pkg.name, pkg.version));
-                continue;
+        let env = build_env_with_package(&opts.prefix.join("install"), pkg, isolated);
+        let mut id = identity::of(pkg, db, opts.prefix, isolated, &env);
+        let mut damaged = false;
+        if let (Some(cache), Ok(id), false) = (&cache, &id, is_meta || opts.rebuild) {
+            match restore(cache, pkg, id, db, opts.prefix) {
+                Ok(true) => {
+                    ui::output::section(format!(
+                        "Restored {} {} from cache",
+                        pkg.name, pkg.version
+                    ));
+                    continue;
+                }
+                Ok(false) => {}
+                // A cache that cannot be read is a missing convenience, not a reason to
+                // fail: build, and put a good copy in its place.
+                Err(e) => {
+                    ui::output::warning(format!("Cannot use the cached {}: {e:#}", pkg.spec()));
+                    damaged = true;
+                }
             }
         }
+
         if is_meta {
             // Nothing is fetched or built, so saying so beats printing
             // "Fetching ... (git)" for a package that has no source at all.
@@ -84,10 +103,36 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             }
             ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
         }
+        if !is_meta {
+            discard_other_tree(pkg, opts.prefix, id.as_ref().ok())?;
+        }
         install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose)?;
+        if !is_meta {
+            // Checked with and without a cache: what is built on top of this package
+            // must not count as identified either.
+            let undeclared = undeclared_libraries(pkg, &install_dir(pkg, opts.prefix), db);
+            if !undeclared.is_empty() {
+                id = Err(format!(
+                    "it uses libraries of packages it does not declare: {}",
+                    undeclared.join(", ")
+                ));
+            }
+        }
         db.set_build_id(&pkg.name, id.as_ref().ok().map(|i| i.hash.clone()))?;
         if let (Some(cache), false) = (&cache, is_meta) {
-            store(cache, pkg, &id, db, opts);
+            let stored = id.and_then(|id| {
+                cache
+                    .store(
+                        pkg,
+                        &id,
+                        &install_dir(pkg, opts.prefix),
+                        opts.rebuild || damaged,
+                    )
+                    .map_err(|e| format!("{e:#}"))
+            });
+            if let Err(reason) = stored {
+                ui::output::warning(format!("Not cached: {}: {reason}", pkg.spec()));
+            }
         }
         if !is_meta {
             ui::output::section(format!(
@@ -101,8 +146,40 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
     Ok(())
 }
 
-/// Installs `pkg` from the cache. A cache that cannot be read is a missing
-/// convenience, not a reason to fail: the package is then built.
+fn install_dir(pkg: &Package, prefix: &Path) -> PathBuf {
+    prefix
+        .join("install")
+        .join(format!("{}-{}", pkg.name, pkg.version))
+}
+
+/// Removes the source and build trees left by a build with another identity.
+///
+/// They are kept so that a failed build can be retried, but `make` in a tree made
+/// with other flags, patches or sources may find everything up to date and
+/// install the old result under the new identity.
+fn discard_other_tree(pkg: &Package, prefix: &Path, id: Option<&Identity>) -> Result<()> {
+    let tree = format!("{}-{}", pkg.name, pkg.version);
+    let sources = prefix.join("sources");
+    let marker = sources.join(format!(".{tree}.identity"));
+    let Some(id) = id else {
+        // Without an identity the tree is reused as it is, and vouches for nothing.
+        let _ = std::fs::remove_file(&marker);
+        return Ok(());
+    };
+    if std::fs::read_to_string(&marker).is_ok_and(|hash| hash == id.hash) {
+        return Ok(());
+    }
+    for dir in [sources.join(&tree), prefix.join("build").join(&tree)] {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .with_context(|| format!("Remove outdated {}", dir.display()))?;
+        }
+    }
+    std::fs::create_dir_all(&sources).context("Create sources dir")?;
+    std::fs::write(&marker, &id.hash).context("Record the identity of the source tree")
+}
+
+/// Installs `pkg` from the cache. `Ok(false)` when the cache does not have it.
 fn restore(
     cache: &Cache,
     pkg: &Package,
@@ -110,17 +187,11 @@ fn restore(
     db: &mut Database,
     prefix: &Path,
 ) -> Result<bool> {
-    let install = prefix.join("install");
-    let install_dir = install.join(format!("{}-{}", pkg.name, pkg.version));
-    match cache.restore(pkg, id, &install_dir) {
-        Ok(true) => {}
-        Ok(false) => return Ok(false),
-        Err(e) => {
-            ui::output::warning(format!("Cannot use the cached {}: {e:#}", pkg.spec()));
-            return Ok(false);
-        }
+    let install_dir = install_dir(pkg, prefix);
+    if !cache.restore(pkg, id, &install_dir)? {
+        return Ok(false);
     }
-    link::create_symlinks(&install_dir, &install)?;
+    link::create_symlinks(&install_dir, &prefix.join("install"))?;
     let deps: Vec<String> = pkg
         .dependencies
         .iter()
@@ -129,41 +200,9 @@ fn restore(
         .collect();
     db.add(&pkg.name, &pkg.version, &install_dir, &deps)?;
     db.set_build_id(&pkg.name, Some(id.hash.clone()))?;
+    // The log of an earlier failed build; the package works now.
+    let _ = std::fs::remove_file(log_path(prefix, &pkg.name));
     Ok(true)
-}
-
-/// Adds a finished build to the cache, or says why it stays out.
-fn store(
-    cache: &Cache,
-    pkg: &Package,
-    id: &Result<Identity, String>,
-    db: &Database,
-    opts: &ExecuteOptions,
-) {
-    let install_dir = opts
-        .prefix
-        .join("install")
-        .join(format!("{}-{}", pkg.name, pkg.version));
-    let problem = match id {
-        Err(reason) => Some(reason.clone()),
-        Ok(id) => {
-            let undeclared = undeclared_libraries(pkg, &install_dir, db);
-            if undeclared.is_empty() {
-                cache
-                    .store(pkg, id, &install_dir, opts.force)
-                    .err()
-                    .map(|e| format!("{e:#}"))
-            } else {
-                Some(format!(
-                    "it uses libraries of packages it does not declare: {}",
-                    undeclared.join(", ")
-                ))
-            }
-        }
-    };
-    if let Some(problem) = problem {
-        ui::output::warning(format!("Not cached: {}: {problem}", pkg.spec()));
-    }
 }
 
 /// Installed packages that need `name` at run time, as `name@version` specs.

@@ -10,6 +10,8 @@ use crate::core::database::Database;
 use crate::core::package::{parse_package_spec, Package};
 use crate::util::sha256;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -18,15 +20,42 @@ use std::sync::OnceLock;
 /// environment, build steps). Older cache entries then no longer match.
 const RECIPE: u32 = 1;
 
-/// Compiler variables TSI passes on from the user's environment.
-const INHERITED: [&str; 6] = [
+/// Variables of the user's environment that change what a build produces. TSI
+/// passes them on, so a build made with them must not pass for one without.
+/// CPPFLAGS, LDFLAGS and the search paths TSI sets itself are not among them.
+const INHERITED: [&str; 27] = [
+    "AR",
+    "AS",
     "CC",
-    "CXX",
     "CFLAGS",
+    "CONFIG_SITE",
+    "CPATH",
+    "CPLUS_INCLUDE_PATH",
+    "CPP",
+    "CXX",
     "CXXFLAGS",
+    "C_INCLUDE_PATH",
+    "FC",
+    "FFLAGS",
+    "LD",
+    "LIBRARY_PATH",
+    "LIBS",
     "MACOSX_DEPLOYMENT_TARGET",
+    "MAKEFLAGS",
+    "NM",
+    "OBJC_INCLUDE_PATH",
+    "PKG_CONFIG",
+    "PKG_CONFIG_LIBDIR",
+    "RANLIB",
+    "RUSTFLAGS",
     "SDKROOT",
+    "SOURCE_DATE_EPOCH",
+    "STRIP",
 ];
+
+/// Packages that replace the system's compiler once they are installed, because
+/// the prefix comes first in a build's PATH, without anybody declaring them.
+const TOOLCHAIN: [&str; 4] = ["binutils", "clang", "gcc", "llvm"];
 
 #[derive(Debug, Clone)]
 pub struct Identity {
@@ -36,11 +65,18 @@ pub struct Identity {
 }
 
 /// The identity `pkg` gets when it is built now, or the reason it has none.
+/// `env` is the environment its build commands run with.
 ///
 /// Its dependencies must be installed already. A package without an identity
 /// passes that on: what is built against it cannot be identified either.
-pub fn of(pkg: &Package, db: &Database, prefix: &Path, isolated: bool) -> Result<Identity, String> {
-    compute(pkg, db, prefix, isolated, host())
+pub fn of(
+    pkg: &Package,
+    db: &Database,
+    prefix: &Path,
+    isolated: bool,
+    env: &[(String, String)],
+) -> Result<Identity, String> {
+    compute(pkg, db, prefix, isolated, &host(env))
 }
 
 fn compute(
@@ -50,17 +86,36 @@ fn compute(
     isolated: bool,
     host: &Value,
 ) -> Result<Identity, String> {
+    // Not only the direct ones: curl keeps the identity it was built with when the
+    // openssl below it is replaced, but a program built now links the new openssl.
     let mut deps = Vec::new();
-    for spec in pkg.dependencies.iter().chain(&pkg.build_dependencies) {
-        let (name, _) = parse_package_spec(spec);
-        let id = db
-            .get(&name)
-            .and_then(|p| p.build_id.clone())
-            .ok_or_else(|| format!("its dependency {name} has no build identity"))?;
+    let direct = || pkg.dependencies.iter().chain(&pkg.build_dependencies);
+    if let Some(name) = direct()
+        .map(|spec| parse_package_spec(spec).0)
+        .find(|name| !db.is_installed(name))
+    {
+        return Err(format!("its dependency {name} is not installed"));
+    }
+    for name in db.closure(direct()) {
+        let id = match db.get(&name) {
+            // A build dependency of a dependency may have been uninstalled since.
+            None => "absent".to_string(),
+            Some(p) => p
+                .build_id
+                .clone()
+                .ok_or_else(|| format!("its dependency {name} has no build identity"))?,
+        };
         deps.push(format!("{name}={id}"));
     }
-    deps.sort();
-    deps.dedup();
+    let toolchain: Vec<String> = TOOLCHAIN
+        .iter()
+        .filter(|name| **name != pkg.name)
+        .filter_map(|name| db.get(name))
+        .map(|p| {
+            let id = p.build_id.as_ref().unwrap_or(&p.install_path);
+            format!("{}={id}", p.name)
+        })
+        .collect();
 
     let inputs = json!({
         "recipe": RECIPE,
@@ -76,8 +131,9 @@ fn compute(
         "make_args": pkg.make_args,
         "build_commands": pkg.build_commands,
         // Through a sorted map: the order of a HashMap changes from run to run.
-        "env": pkg.env.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "env": pkg.env.iter().collect::<BTreeMap<_, _>>(),
         "dependencies": deps,
+        "toolchain": toolchain,
         "prefix": prefix.to_string_lossy(),
         "isolated": isolated,
         "host": host,
@@ -114,37 +170,59 @@ fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Platform, system libraries and compiler. Asked once per process.
-fn host() -> &'static Value {
-    static HOST: OnceLock<Value> = OnceLock::new();
-    HOST.get_or_init(|| {
-        let env = |k: &str| std::env::var(k).ok();
-        let cc = env("CC").unwrap_or_else(|| "cc".into());
-        let cxx = env("CXX").unwrap_or_else(|| "c++".into());
-        let system = if cfg!(target_os = "macos") {
-            output("xcrun --show-sdk-version; sw_vers -productVersion")
+/// Platform, system libraries, compiler and the user's build variables.
+fn host(env: &[(String, String)]) -> Value {
+    static SYSTEM: OnceLock<String> = OnceLock::new();
+    let system = SYSTEM.get_or_init(|| {
+        if cfg!(target_os = "macos") {
+            output("xcrun --show-sdk-version; sw_vers -productVersion", &[])
         } else {
             // musl's ldd prints its version on stderr and fails.
-            output("ldd --version 2>&1 | head -n 2")
-        };
-        json!({
-            "os": crate::platform::os_name(),
-            "arch": crate::platform::arch_name(),
-            "system": system,
-            "cc": output(&format!("{cc} --version")),
-            "cxx": output(&format!("{cxx} --version")),
-            "env": INHERITED.iter().map(|k| (k.to_string(), env(k))).collect::<std::collections::BTreeMap<_, _>>(),
-        })
+            output("ldd --version 2>&1 | head -n 2", &[])
+        }
+    });
+    json!({
+        "os": crate::platform::os_name(),
+        "arch": crate::platform::arch_name(),
+        "system": system,
+        // Asked with the build's own PATH and CC: that is the compiler that will run.
+        "cc": output("${CC:-cc} --version", env),
+        "cxx": output("${CXX:-c++} --version", env),
+        "env": inherited(std::env::vars_os()),
     })
 }
 
-fn output(command: &str) -> String {
-    let out = if cfg!(windows) {
-        Command::new("cmd").args(["/C", command]).output()
+fn inherited(vars: impl Iterator<Item = (OsString, OsString)>) -> BTreeMap<String, String> {
+    vars.map(|(k, v)| {
+        (
+            k.to_string_lossy().into_owned(),
+            v.to_string_lossy().into_owned(),
+        )
+    })
+    .filter(|(k, _)| {
+        INHERITED.contains(&k.as_str()) || (k.starts_with("CMAKE_") && k != "CMAKE_PREFIX_PATH")
+    })
+    .collect()
+}
+
+fn output(command: &str, env: &[(String, String)]) -> String {
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args([
+            "/C",
+            &command
+                .replace("${CC:-cc}", "cc")
+                .replace("${CXX:-c++}", "c++"),
+        ]);
+        c
     } else {
-        Command::new("sh").args(["-c", command]).output()
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", command]);
+        c
     };
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    cmd.envs(env.iter().map(|(k, v)| (k, v)))
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
 }
 
@@ -234,11 +312,51 @@ mod tests {
         let db = Database::new(t.path()).unwrap();
         let mut p = pkg("");
         p.source.sha256 = None;
-        assert!(of(&p, &db, t.path(), false).is_err());
+        assert!(of(&p, &db, t.path(), false, &[]).is_err());
         p.source.source_type = "git".into();
         p.source.tag = Some("v1.0".into());
-        assert!(of(&p, &db, t.path(), false).is_err());
+        assert!(of(&p, &db, t.path(), false, &[]).is_err());
         p.source.commit = Some("abc123".into());
-        assert!(of(&p, &db, t.path(), false).is_ok());
+        assert!(of(&p, &db, t.path(), false, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_replaced_indirect_dependency_changes_the_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let mut db = Database::new(t.path()).unwrap();
+        db.add("ssl", "1", t.path(), &[]).unwrap();
+        db.set_build_id("ssl", Some("one".into())).unwrap();
+        db.add("curl", "8", t.path(), &["ssl".into()]).unwrap();
+        db.set_build_id("curl", Some("curl".into())).unwrap();
+        let p = pkg(r#","dependencies":["curl"]"#);
+        let one = hash(&p, &db, t.path());
+        db.set_build_id("ssl", Some("two".into())).unwrap();
+        assert_ne!(one, hash(&p, &db, t.path()));
+    }
+
+    #[test]
+    fn an_installed_compiler_changes_the_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let mut db = Database::new(t.path()).unwrap();
+        let one = hash(&pkg(""), &db, t.path());
+        db.add("gcc", "14", t.path(), &[]).unwrap();
+        assert_ne!(one, hash(&pkg(""), &db, t.path()));
+    }
+
+    #[test]
+    fn build_variables_of_the_user_count_and_others_do_not() {
+        let vars = ["CPATH", "CMAKE_GENERATOR", "CMAKE_PREFIX_PATH", "HOME"];
+        let seen = inherited(vars.iter().map(|k| (k.into(), "x".into())));
+        assert_eq!(
+            seen.into_keys().collect::<Vec<_>>(),
+            ["CMAKE_GENERATOR", "CPATH"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_compiler_is_asked_with_the_environment_of_the_build() {
+        let env = [("CC".to_string(), "echo special".to_string())];
+        assert_eq!(host(&env)["cc"], "special --version");
     }
 }
