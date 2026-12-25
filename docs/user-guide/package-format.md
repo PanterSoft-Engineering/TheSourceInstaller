@@ -113,6 +113,25 @@ Or with a specific tag or commit:
 }
 ```
 
+### Mirrors
+
+- `mirrors`: other URLs serving the same archive (`type: "tarball"` or `"zip"`). When
+  `url` cannot be downloaded, TSI tries each mirror in order. With mirrors listed, each
+  host gets two attempts instead of five, and a refusal such as a 404 also moves on to
+  the next host. The `sha256` applies to whichever host answers, so every mirror must
+  serve the identical file. If every host fails, the error names each one.
+
+```json
+{
+  "source": {
+    "type": "tarball",
+    "url": "https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.xz",
+    "mirrors": ["https://mirrors.kernel.org/gnu/m4/m4-1.4.19.tar.xz"],
+    "sha256": "0123456789abcdef..."
+  }
+}
+```
+
 ### Zip Archive
 
 ```json
