@@ -846,6 +846,18 @@ fn meson_setup_args(build_dir: &Path, source_dir: &Path, prefix: &str) -> Vec<St
     ]
 }
 
+/// Without `--jobs`, ninja takes every core and `TSI_JOBS` has no effect; on a small machine it
+/// runs out of memory.
+fn meson_compile_args(build_dir: &Path, jobs: usize) -> Vec<String> {
+    vec![
+        "compile".to_string(),
+        "-C".to_string(),
+        build_dir.to_string_lossy().into_owned(),
+        "--jobs".to_string(),
+        jobs.to_string(),
+    ]
+}
+
 fn build_meson(
     pkg: &Package,
     source_dir: &Path,
@@ -872,7 +884,7 @@ fn build_meson(
         verbose,
     )?;
     run_cmd(
-        Command::new("meson").args(["compile", "-C", build_dir.to_string_lossy().as_ref()]),
+        Command::new("meson").args(meson_compile_args(build_dir, build_jobs())),
         env_ref,
         "meson compile",
         verbose,
@@ -1227,6 +1239,13 @@ mod tests {
     fn make_args_always_get_tsi_prefix_appended() {
         let args = make_args_with_prefix(&pkg_with_make_args("[]"), "/p");
         assert_eq!(args, vec!["PREFIX=/p"]);
+    }
+
+    #[test]
+    fn meson_compiles_with_the_requested_number_of_jobs() {
+        // harfbuzz was killed for lack of memory although TSI_JOBS was set.
+        let args = meson_compile_args(Path::new("/b"), 3);
+        assert_eq!(args, ["compile", "-C", "/b", "--jobs", "3"]);
     }
 
     #[test]
