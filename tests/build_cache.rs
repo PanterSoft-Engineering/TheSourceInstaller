@@ -78,6 +78,12 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str], cache: &Path) -> String {
+        let (ok, text) = self.try_run(args, cache);
+        assert!(ok, "{args:?}: {text}");
+        text
+    }
+
+    fn try_run(&self, args: &[&str], cache: &Path) -> (bool, String) {
         let out = Command::new(env!("CARGO_BIN_EXE_tsi"))
             .args(args)
             .env("TSI_PREFIX", self.prefix())
@@ -89,8 +95,7 @@ impl Fixture {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(out.status.success(), "{args:?}: {text}");
-        text
+        (out.status.success(), text)
     }
 
     fn prefix(&self) -> PathBuf {
@@ -178,6 +183,36 @@ fn force_builds_and_an_empty_variable_turns_the_cache_off() {
     f.fresh_machine();
     f.run(&["install", "tool"], Path::new(""));
     assert_eq!(f.built().len(), 3);
+}
+
+#[test]
+fn a_failed_forced_rebuild_keeps_the_working_install() {
+    let f = Fixture::new();
+    f.publish("tool", &[], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+
+    // Fails after it has installed something, like a package whose own tools need it to build.
+    let half = "mkdir -p $TSI_INSTALL_DIR/bin && echo half > $TSI_INSTALL_DIR/bin/tool && false";
+    f.publish("tool", &[], &[half]);
+    let defs = f.root.join("defs");
+    f.run(&["update", "--local", defs.to_str().unwrap()], &f.cache());
+    let (ok, text) = f.try_run(&["install", "--force", "tool"], &f.cache());
+    assert!(!ok, "{text}");
+    works(&f, "tool");
+
+    // The same when an earlier attempt was killed before it could clean up.
+    let install = f.prefix().join("install");
+    std::fs::rename(install.join("tool-1"), install.join(".tool-1.previous")).unwrap();
+    std::fs::create_dir(install.join("tool-1")).unwrap();
+    assert!(!f.try_run(&["install", "--force", "tool"], &f.cache()).0);
+    works(&f, "tool");
+
+    f.publish("tool", &[], &[TOOL]);
+    f.run(&["update", "--local", defs.to_str().unwrap()], &f.cache());
+    f.run(&["install", "--force", "tool"], &f.cache());
+    works(&f, "tool");
+    assert!(!install.join(".tool-1.previous").exists());
 }
 
 #[test]

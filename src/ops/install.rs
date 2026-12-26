@@ -30,6 +30,14 @@ fn check_installed_something(pkg: &Package, install_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Replaces whatever a failed build left in `install_dir` by the version set aside.
+fn put_back(previous: &Path, install_dir: &Path) -> Result<()> {
+    if install_dir.exists() {
+        std::fs::remove_dir_all(install_dir).context("Remove the failed install")?;
+    }
+    std::fs::rename(previous, install_dir).context("Put the installed version back")
+}
+
 /// Fetches, builds, links, and records a package under prefix.
 pub fn install_package(
     pkg: &Package,
@@ -92,8 +100,18 @@ pub fn install_package(
     // working install of this same version is only wiped on --force, since
     // symlinks in the shared prefix point into it.
     let recorded = db.get(&pkg.name).is_some_and(|i| i.version == pkg.version);
+    let previous = main_install.join(format!(".{}-{}.previous", pkg.name, pkg.version));
+    if recorded && previous.exists() {
+        // An earlier forced rebuild was killed halfway; what it left is not the working install.
+        put_back(&previous, &install_dir)?;
+    }
     if (force || !recorded) && install_dir.exists() {
-        std::fs::remove_dir_all(&install_dir).context("Clean stale install dir")?;
+        if recorded {
+            // Kept until the new build is done: a failed rebuild must not cost the working one.
+            std::fs::rename(&install_dir, &previous).context("Set the installed version aside")?;
+        } else {
+            std::fs::remove_dir_all(&install_dir).context("Clean stale install dir")?;
+        }
     }
 
     let log_path = build::log_path(prefix, &pkg.name);
@@ -109,6 +127,13 @@ pub fn install_package(
     )
     .and_then(|()| check_installed_something(pkg, &install_dir));
     build::end_log(&log_path, build_result.as_ref().err());
+    if previous.exists() {
+        if build_result.is_err() {
+            put_back(&previous, &install_dir)?;
+        } else {
+            std::fs::remove_dir_all(&previous).context("Remove the replaced install")?;
+        }
+    }
     build_result?;
 
     link::create_symlinks(&install_dir, &main_install)?;
