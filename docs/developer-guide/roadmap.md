@@ -37,10 +37,11 @@ Ordered by how early it stops a new user.
 | 4 | No way to see what an install will build before it starts | Fixed: `tsi install --dry-run` |
 | 5 | Every machine compiles everything; no binaries are shared, not even inside one team | Fixed for a shared directory at one prefix path: [build cache](../user-guide/build-cache.md). Downloads over HTTP open |
 | 6 | One global prefix. Two projects cannot need different versions of a library | Open: needs a design decision |
-| 7 | 2,636 of 3,253 archive versions have no checksum. All but 2 packages have one for the newest version | TSI now warns; backfill open |
+| 7 | 2,635 of 3,253 archive versions have no checksum. Every package from an archive has one for its newest version | TSI now warns; backfill open |
 | 8 | Intel macOS: 261 built, 54 failed, 82 skipped, 8 not supported | Open |
 | 9 | `tsi install curl`, the README's first example, builds 15 packages, among them perl, bash and coreutils, even where the system already has them | Open: use suitable system tools for build dependencies |
-| 10 | Common developer tools are missing: ripgrep, fd, fzf, bat, gh, neovim, gdb, php, imagemagick | Open |
+| 10 | 179 old versions cannot be built: they were recorded with the newest version's recipe, which does not fit their archive (protobuf 97, harfbuzz 50, leveldb 18, rocksdb 8, jansson 5, msgpack 1) | Open: remove them or write their recipes. The updater no longer records versions without an archive |
+| 11 | Common developer tools are missing: ripgrep, fd, fzf, bat, gh, neovim, gdb, php, imagemagick | Open |
 
 ## Architecture
 
