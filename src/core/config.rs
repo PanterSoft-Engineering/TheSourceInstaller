@@ -78,7 +78,8 @@ mod tests {
         for (text, expected) in [
             ("", None),
             ("shared", Some(tmp.path().join("shared"))),
-            ("/srv/tsi", Some("/srv/tsi".into())),
+            // On Windows this path keeps the drive of the prefix.
+            ("/srv/tsi", Some(tmp.path().join("/srv/tsi"))),
         ] {
             let toml = format!("cache_dir = \"{text}\"");
             std::fs::write(tmp.path().join("tsi.toml"), toml).unwrap();

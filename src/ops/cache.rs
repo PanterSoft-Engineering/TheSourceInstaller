@@ -553,6 +553,8 @@ mod tests {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
     }
 
+    // Windows does not open a directory as a file, which setting its time needs.
+    #[cfg(unix)]
     #[test]
     fn only_old_staging_directories_are_removed() {
         let t = tempfile::tempdir().unwrap();
