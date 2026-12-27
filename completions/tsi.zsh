@@ -26,6 +26,7 @@ _tsi() {
                 "install:Install a package"
                 "lock:Write a lock file of installed packages"
                 "uninstall:Remove an installed package"
+                "remove:Remove an installed package"
                 "rollback:Restore the previous version of a package"
                 "upgrade:Upgrade installed packages"
                 "list:List installed packages"
@@ -36,7 +37,7 @@ _tsi() {
                 "update:Update package repository"
                 "self-update:Update the TSI binary itself"
                 "doctor:Check system health"
-                "remove:Uninstall TSI from the system"
+                "self-uninstall:Uninstall TSI itself, with every installed package"
                 "bootstrap:Install or repair the TSI bootstrap toolchain"
                 "ui:Launch the interactive terminal UI"
                 "--help:Show help"
@@ -60,7 +61,7 @@ _tsi() {
                         "--output[Lock file to write]:file:_files" \
                         "--prefix[Installation prefix]:directory:_files -/"
                     ;;
-                uninstall)
+                uninstall|remove)
                     _arguments \
                         "--force[Remove even if other installed packages depend on it]" \
                         "--prefix[Installation prefix]:directory:_files -/" \
@@ -131,7 +132,7 @@ _tsi() {
                     _arguments \
                         "--prefix[Installation prefix]:directory:_files -/"
                     ;;
-                remove)
+                self-uninstall)
                     _arguments \
                         "--prefix[Installation prefix to remove]:directory:_files -/" \
                         "--yes[Skip confirmation]"
@@ -181,7 +182,7 @@ _tsi() {
                 fi
             fi
             ;;
-        uninstall|upgrade|rollback)
+        uninstall|remove|upgrade|rollback)
             if [[ $state == installed_packages ]]; then
                 local installed=($(_tsi_installed))
                 (( ${#installed[@]} > 0 )) && _describe 'installed package' installed

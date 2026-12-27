@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 #[derive(Args)]
-pub struct RemoveArgs {
+pub struct SelfUninstallArgs {
     /// Installation prefix to remove (default: detected from binary location)
     #[arg(long)]
     pub prefix: Option<String>,
@@ -15,7 +15,7 @@ pub struct RemoveArgs {
     pub yes: bool,
 }
 
-/// What TSI creates directly under its prefix. `tsi remove` deletes these and
+/// What TSI creates directly under its prefix. `tsi self-uninstall` deletes these and
 /// nothing else, so a prefix that holds other files keeps them.
 const TSI_DIRS: &[&str] = &[
     "packages",
@@ -82,7 +82,7 @@ fn remove_tsi_files(prefix: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn run(args: RemoveArgs) -> Result<()> {
+pub fn run(args: SelfUninstallArgs) -> Result<()> {
     let prefix = platform::resolve_prefix(args.prefix.as_deref());
     if !prefix.exists() {
         ui::output::error(format!("No TSI installation found at {}", prefix.display()));

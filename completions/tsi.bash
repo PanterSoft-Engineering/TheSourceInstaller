@@ -26,7 +26,7 @@ _tsi() {
     cword=$COMP_CWORD
 
     # All TSI commands
-    local commands="install lock uninstall rollback upgrade list search info env run update self-update doctor remove bootstrap ui --help --version -h -v"
+    local commands="install lock uninstall rollback upgrade list search info env run update self-update self-uninstall doctor remove bootstrap ui --help --version -h -v"
 
     # Handle command-specific completions
     case ${prev} in
@@ -75,7 +75,7 @@ _tsi() {
             return 0
             ;;
 
-        remove)
+        self-uninstall)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--prefix --yes" -- ${cur}))
             fi
@@ -92,7 +92,7 @@ _tsi() {
             COMPREPLY=($(compgen -f -- ${cur}))
             return 0
             ;;
-        uninstall|rollback)
+        uninstall|remove|rollback)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--force --prefix" -- ${cur}))
             else
@@ -281,7 +281,7 @@ _tsi() {
                 COMPREPLY=($(compgen -W "--repo --local --prefix" -- ${cur}))
                 return 0
             fi
-        elif [[ "${COMP_WORDS[i]}" == "uninstall" || "${COMP_WORDS[i]}" == "rollback" ]]; then
+        elif [[ "${COMP_WORDS[i]}" == "uninstall" || "${COMP_WORDS[i]}" == "remove" || "${COMP_WORDS[i]}" == "rollback" ]]; then
             if [[ ${prev} == "--prefix" ]]; then
                 COMPREPLY=($(compgen -d -- ${cur}))
                 return 0

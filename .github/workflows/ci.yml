@@ -91,7 +91,7 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' || runner.os == 'Linux' }}
         with:
           key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo fmt --check
       # Container steps run as root; hand the workspace back to the runner's
       # user, or the next job on that runner cannot clean it at checkout.

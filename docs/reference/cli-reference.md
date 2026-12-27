@@ -93,7 +93,7 @@ tsi lock --output ci/tsi.lock
 
 ### Uninstall
 
-Remove an installed package.
+Remove an installed package. `tsi remove` is the same command.
 
 ```bash
 tsi uninstall <package> [package...] [options]
@@ -145,12 +145,12 @@ tsi upgrade curl
 tsi rollback curl
 ```
 
-### Remove
+### Self-uninstall
 
-Uninstall TSI from the system. Removes what TSI created in the prefix (binary, completions, package definitions, sources, builds, package database, and all installed packages); the prefix directory itself is removed only if nothing else is left in it. System directories such as `/usr` are refused outright. You will be asked to confirm unless `--yes` is used.
+Uninstall TSI itself. (Up to version 0.18 this command was called `tsi remove`.) Removes what TSI created in the prefix (binary, completions, package definitions, sources, builds, package database, and all installed packages); the prefix directory itself is removed only if nothing else is left in it. System directories such as `/usr` are refused outright. You will be asked to confirm unless `--yes` is used.
 
 ```bash
-tsi remove [options]
+tsi self-uninstall [options]
 ```
 
 **Options:**
@@ -161,9 +161,9 @@ tsi remove [options]
 **Examples:**
 
 ```bash
-tsi remove                    # Interactive: prompts for confirmation
-tsi remove --prefix /opt/tsi   # Remove custom prefix
-tsi remove --yes              # Non-interactive (e.g. scripts)
+tsi self-uninstall                     # Interactive: prompts for confirmation
+tsi self-uninstall --prefix /opt/tsi   # Remove custom prefix
+tsi self-uninstall --yes               # Non-interactive (e.g. scripts)
 ```
 
 ### Upgrade

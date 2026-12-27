@@ -633,7 +633,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut app = app_at(temp.path(), &["curl"]);
 
-        // Mid-update (or after `tsi remove`) the directory can be empty — the list
+        // Mid-update (or after `tsi self-uninstall`) the directory can be empty — the list
         // must not blank out.
         std::fs::remove_file(temp.path().join("packages/curl.json")).unwrap();
         app.refresh_registry();

@@ -5,10 +5,10 @@ mod info;
 mod install;
 mod list;
 mod lock;
-mod remove;
 mod rollback;
 mod run;
 mod search;
+mod self_uninstall;
 mod self_update;
 pub mod ui;
 mod uninstall;
@@ -50,6 +50,7 @@ pub enum Commands {
     /// Install a package from source
     Install(install::InstallArgs),
     /// Remove an installed package
+    #[command(visible_alias = "remove")]
     Uninstall(uninstall::UninstallArgs),
     /// Restore the previously installed version of a package
     Rollback(rollback::RollbackArgs),
@@ -75,8 +76,8 @@ pub enum Commands {
     Doctor(doctor::DoctorArgs),
     /// Install or repair the TSI bootstrap toolchain
     Bootstrap(bootstrap::BootstrapArgs),
-    /// Uninstall TSI from the system
-    Remove(remove::RemoveArgs),
+    /// Uninstall TSI itself, with every installed package
+    SelfUninstall(self_uninstall::SelfUninstallArgs),
     /// Launch the interactive terminal UI
     Ui(ui::UiArgs),
 }
@@ -99,7 +100,7 @@ pub fn prefix_from_cli(cli: &Cli) -> Option<&str> {
         Commands::SelfUpdate(a) => a.prefix.as_deref(),
         Commands::Doctor(a) => a.prefix.as_deref(),
         Commands::Bootstrap(a) => a.prefix.as_deref(),
-        Commands::Remove(a) => a.prefix.as_deref(),
+        Commands::SelfUninstall(a) => a.prefix.as_deref(),
         Commands::Ui(a) => a.prefix.as_deref(),
     }
 }
@@ -125,7 +126,7 @@ pub fn run_with(cli: Cli) -> Result<()> {
         Commands::SelfUpdate(args) => self_update::run(args),
         Commands::Doctor(args) => doctor::run(args),
         Commands::Bootstrap(args) => bootstrap::run(args),
-        Commands::Remove(args) => remove::run(args),
+        Commands::SelfUninstall(args) => self_uninstall::run(args),
         Commands::Ui(args) => ui::run(args),
     }
 }

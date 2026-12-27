@@ -40,7 +40,7 @@ Ordered by how early it stops a new user.
 | 7 | 2,635 of 3,253 archive versions have no checksum. Every package from an archive has one for its newest version | TSI now warns; backfill open |
 | 8 | Intel macOS: 261 built, 54 failed, 82 skipped, 8 not supported | Open |
 | 9 | `tsi install curl`, the README's first example, builds 15 packages, among them perl, bash and coreutils, even where the system already has them | Open: use suitable system tools for build dependencies |
-| 10 | 179 old versions cannot be built: they were recorded with the newest version's recipe, which does not fit their archive (protobuf 97, harfbuzz 50, leveldb 18, rocksdb 8, jansson 5, msgpack 1) | Open: remove them or write their recipes. The updater no longer records versions without an archive |
+| 10 | 179 old versions could not be built: they were recorded with the newest version's recipe, which does not fit their archive | Fixed: removed, and the updater no longer records versions without an archive |
 | 11 | Common developer tools are missing: ripgrep, fd, fzf, bat, gh, neovim, gdb, php, imagemagick | Open |
 
 ## Architecture

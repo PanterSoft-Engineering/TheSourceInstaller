@@ -17,7 +17,7 @@ pub fn run(args: UninstallArgs) -> Result<()> {
     if args.packages.is_empty() {
         ui::output::error("No packages specified");
         return Err(anyhow::anyhow!(
-            "Usage: tsi uninstall <package> [package...]"
+            "Usage: tsi uninstall <package> [package...] (TSI itself: tsi self-uninstall)"
         ));
     }
 
