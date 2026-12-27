@@ -28,8 +28,13 @@ fn test_default_prefix_contains_tsi() {
 
 #[test]
 fn test_resolve_prefix_with_user_override() {
-    let prefix = platform::resolve_prefix(Some("/custom/path"));
-    assert_eq!(prefix.to_string_lossy(), "/custom/path");
+    let custom = if cfg!(windows) {
+        r"C:\custom\path"
+    } else {
+        "/custom/path"
+    };
+    let prefix = platform::resolve_prefix(Some(custom));
+    assert_eq!(prefix.to_string_lossy(), custom);
 }
 
 #[test]
