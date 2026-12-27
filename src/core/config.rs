@@ -75,11 +75,15 @@ mod tests {
     #[test]
     fn cache_dir_is_relative_to_the_prefix_and_may_be_empty() {
         let tmp = tempfile::tempdir().unwrap();
+        let absolute = if cfg!(windows) {
+            "C:/srv/tsi"
+        } else {
+            "/srv/tsi"
+        };
         for (text, expected) in [
             ("", None),
             ("shared", Some(tmp.path().join("shared"))),
-            // On Windows this path keeps the drive of the prefix.
-            ("/srv/tsi", Some(tmp.path().join("/srv/tsi"))),
+            (absolute, Some(absolute.into())),
         ] {
             let toml = format!("cache_dir = \"{text}\"");
             std::fs::write(tmp.path().join("tsi.toml"), toml).unwrap();
