@@ -282,6 +282,60 @@ fn a_changed_definition_does_not_reuse_the_old_tree() {
     assert_eq!(out, "new\n");
 }
 
+/// Without a checksum there is no identity, and nothing else notices another archive.
+#[test]
+fn a_corrected_address_is_used_without_a_checksum_too() {
+    let f = Fixture::new();
+    let publish = |file: &str| {
+        let def = serde_json::json!({
+            "name": "tool", "version": "1",
+            "source": {"type": "tarball", "url": format!("http://127.0.0.1:{}/{file}", f.port)},
+            "build_system": "custom",
+            "build_commands": ["test ! -f out", "echo x > out",
+                "mkdir -p $TSI_INSTALL_DIR/share && cp out $TSI_INSTALL_DIR/share/out"],
+        });
+        std::fs::write(f.root.join("defs/tool.json"), def.to_string()).unwrap();
+    };
+    let archive = f.prefix().join("sources/tool-1.tar.gz");
+    publish("wrong.tar.gz");
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    f.run(&["uninstall", "tool"], &f.cache());
+    std::fs::write(&archive, "what the wrong address served").unwrap();
+
+    publish("right.tar.gz");
+    f.run(
+        &["update", "--local", f.root.join("defs").to_str().unwrap()],
+        &f.cache(),
+    );
+    f.run(&["install", "tool"], &f.cache());
+    let used = tsi::util::sha256::sha256_file(&archive).unwrap();
+    assert_eq!(used, f.sha256);
+}
+
+#[test]
+fn a_retry_without_a_checksum_goes_on_in_the_same_tree() {
+    let f = Fixture::new();
+    let tries = f.root.join("tries");
+    let def = serde_json::json!({
+        "name": "tool", "version": "1",
+        "source": {"type": "tarball", "url": format!("http://127.0.0.1:{}/t.tar.gz", f.port)},
+        "build_system": "custom",
+        "env": {"A": "1", "B": "2", "C": "3", "D": "4", "E": "5", "F": "6"},
+        // Fails until the tree has been worked on three times.
+        "build_commands": [
+            format!("echo x >> tries; cp tries {}; test $(wc -l < tries) -ge 3", tries.display()),
+            "mkdir -p $TSI_INSTALL_DIR/share && cp tries $TSI_INSTALL_DIR/share/"],
+    });
+    std::fs::write(f.root.join("defs/tool.json"), def.to_string()).unwrap();
+    f.fresh_machine();
+    for expected in [false, false, true] {
+        let (ok, text) = f.try_run(&["install", "tool"], &f.cache());
+        assert_eq!(ok, expected, "{text}");
+    }
+    assert_eq!(std::fs::read_to_string(&tries).unwrap(), "x\nx\nx\n");
+}
+
 #[test]
 fn a_build_that_uses_an_undeclared_library_stays_out() {
     let f = Fixture::new();

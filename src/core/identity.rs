@@ -199,7 +199,7 @@ fn source(pkg: &Package) -> Result<String, String> {
 
 /// Name and content of each patch. One that is not found here ships inside the
 /// source tree, whose checksum already covers it.
-fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
+pub fn patches(pkg: &Package, prefix: &Path) -> Vec<String> {
     pkg.patches
         .iter()
         .map(|p| {

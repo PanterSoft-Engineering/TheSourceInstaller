@@ -13,9 +13,11 @@ use crate::core::registry::Registry;
 use crate::core::resolver;
 use crate::ops::build::{build_env_with_package, log_path};
 use crate::ops::cache::{foreign_libraries, Cache};
+use crate::ops::fetch;
 use crate::ops::install::install_package;
 use crate::ops::link;
 use crate::ui;
+use crate::util::sha256;
 use anyhow::{Context, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -177,6 +179,9 @@ fn tree_marker(pkg: &Package, prefix: &Path) -> PathBuf {
 ///
 /// The installed packages count as well: a failed build may already have linked
 /// against one that nobody declared, and that is uninstalled before the retry.
+///
+/// Without an identity the definition and its patches stand in for it. That never
+/// equals a real identity, so such a tree is not used for an identified build.
 fn discard_other_tree(
     pkg: &Package,
     prefix: &Path,
@@ -186,16 +191,26 @@ fn discard_other_tree(
     let tree = format!("{}-{}", pkg.name, pkg.version);
     let sources = prefix.join("sources");
     let marker = tree_marker(pkg, prefix);
-    let Some(id) = id else {
-        // Without an identity the tree is reused as it is, and vouches for nothing.
-        let _ = std::fs::remove_file(&marker);
-        return Ok(());
+    let build = match id {
+        Some(id) => id.hash.clone(),
+        None => {
+            // As a value first: that sorts `env`, which otherwise differs between runs.
+            let definition = serde_json::to_value(pkg).context("Describe the build")?;
+            let inputs = format!("{definition}{:?}", identity::patches(pkg, prefix));
+            format!("unidentified {}", sha256::sha256_hex(inputs.as_bytes()))
+        }
     };
     let mut installed: Vec<&str> = db.list().iter().map(|p| p.install_path.as_str()).collect();
     installed.sort();
-    let state = format!("{}\n{}\n", id.hash, installed.join("\n"));
-    if std::fs::read_to_string(&marker).is_ok_and(|kept| kept == state) {
+    let state = format!("{build}\n{}\n", installed.join("\n"));
+    let kept = std::fs::read_to_string(&marker).unwrap_or_default();
+    if kept == state {
         return Ok(());
+    }
+    // A checksum tells whether a kept archive is the right one. Without it, one
+    // from another definition may come from another address.
+    if pkg.source.is_unverified_download() && kept.lines().next() != Some(build.as_str()) {
+        fetch::discard_archive(pkg, &sources)?;
     }
     for dir in [sources.join(&tree), prefix.join("build").join(&tree)] {
         if dir.exists() {

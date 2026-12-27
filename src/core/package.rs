@@ -120,7 +120,7 @@ pub struct MultiVersionPackageFile {
 }
 
 /// Resolved package with a single version (name, version, source, deps, build config).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Package {
     pub name: String,
     pub version: String,

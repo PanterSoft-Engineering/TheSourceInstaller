@@ -53,6 +53,20 @@ fn cached_archive_name(name: &str, version: &str, url: &str) -> String {
     format!("{}-{}{}", name, version, ext)
 }
 
+/// Removes the kept archive of `pkg`, so that the next fetch downloads it.
+pub fn discard_archive(pkg: &Package, sources: &Path) -> Result<()> {
+    let Some(url) = &pkg.source.url else {
+        return Ok(());
+    };
+    let archive = sources.join(cached_archive_name(&pkg.name, &pkg.version, url));
+    match std::fs::remove_file(&archive) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Remove outdated {}", archive.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::path::PathBuf> {
     let url = pkg
         .source
