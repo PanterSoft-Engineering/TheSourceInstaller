@@ -16,6 +16,7 @@ use crate::ops::cache::{foreign_libraries, Cache};
 use crate::ops::fetch;
 use crate::ops::install::install_package;
 use crate::ops::link;
+use crate::ops::view;
 use crate::ui;
 use crate::util::sha256;
 use anyhow::{Context, Result};
@@ -58,6 +59,7 @@ pub struct ExecuteOptions<'a> {
 /// Fetches, builds, links and records every package of a plan, in order.
 pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -> Result<()> {
     let cache = opts.config.cache_dir().map(|dir| Cache::new(&dir));
+    view::repair(opts.prefix, db).context("Complete the views of installed packages")?;
     for pkg in packages {
         // Checked per package: the toolchain may become complete along the way.
         let isolated = opts.config.strict_isolation
@@ -65,7 +67,11 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             && !bootstrap::is_bootstrap_package(&pkg.name);
 
         let is_meta = pkg.build_system == "meta";
-        let env = build_env_with_package(&opts.prefix.join("install"), pkg, isolated);
+        if !is_meta {
+            view::create(opts.prefix, pkg, db)
+                .with_context(|| format!("Collect the dependencies of {}", pkg.spec()))?;
+        }
+        let env = build_env_with_package(opts.prefix, pkg, isolated);
         let mut id = identity::of(pkg, db, opts.prefix, isolated, &env);
         let mut damaged = false;
         if let (Some(cache), Ok(id), false) = (&cache, &id, is_meta || opts.rebuild) {
@@ -105,10 +111,24 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             }
             ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
         }
-        if !is_meta {
-            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)?;
+        let built = if is_meta {
+            Ok(())
+        } else {
+            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)
         }
-        install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose)?;
+        .and_then(|()| install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose));
+        // Also after a failure: a version that stays installed gets its own files back.
+        let views = view::refresh(opts.prefix, &pkg.name, db);
+        if let Err(e) = built {
+            if db.get(&pkg.name).is_none_or(|p| p.version != pkg.version) {
+                let _ = view::remove(opts.prefix, &install_dir(pkg, opts.prefix));
+            }
+            if let Err(views) = views {
+                ui::output::warning(format!("Views were not updated: {views:#}"));
+            }
+            return Err(e);
+        }
+        views?;
         if !is_meta {
             // Checked with and without a cache: what is built on top of this package
             // must not count as identified either.
@@ -196,7 +216,8 @@ fn discard_other_tree(
         None => {
             // As a value first: that sorts `env`, which otherwise differs between runs.
             let definition = serde_json::to_value(pkg).context("Describe the build")?;
-            let inputs = format!("{definition}{:?}", identity::patches(pkg, prefix));
+            let patches = identity::patches(pkg, prefix);
+            let inputs = format!("{} {definition}{patches:?}", identity::RECIPE);
             format!("unidentified {}", sha256::sha256_hex(inputs.as_bytes()))
         }
     };
@@ -244,6 +265,7 @@ fn restore(
         .collect();
     db.add(&pkg.name, &pkg.version, &install_dir, &deps)?;
     db.set_build_id(&pkg.name, Some(id.hash.clone()))?;
+    view::refresh(prefix, &pkg.name, db)?;
     // The log of an earlier failed build; the package works now.
     let _ = std::fs::remove_file(log_path(prefix, &pkg.name));
     Ok(true)

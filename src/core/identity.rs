@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 /// Raise this when `ops/build.rs` changes what a build produces (default flags,
 /// environment, build steps). Older cache entries then no longer match.
-const RECIPE: u32 = 2;
+pub(crate) const RECIPE: u32 = 3;
 
 /// Variables of the user's environment that change what a build produces. TSI
 /// passes them on, so a build made with them must not pass for one without.

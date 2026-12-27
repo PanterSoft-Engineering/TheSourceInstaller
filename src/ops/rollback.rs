@@ -1,5 +1,5 @@
 use crate::core::database::{Database, PreviousVersion};
-use crate::ops::link;
+use crate::ops::{link, view};
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 
@@ -32,6 +32,7 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
     let deps = prev.dependencies.as_ref().unwrap_or(&pkg.dependencies);
     db.add(name, &prev.version, prev_path, deps)?;
     db.set_build_id(name, prev.build_id.clone())?;
+    view::refresh(prefix, name, db)?;
     db.set_previous(
         name,
         Some(PreviousVersion {

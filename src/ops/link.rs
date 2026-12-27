@@ -12,7 +12,7 @@ use std::path::Path;
 /// the host instead of from the openssl TSI had just built, and reported 35
 /// undefined symbols while its package showed as installed. aarch64 never saw
 /// it, because there the same package installs into `lib`.
-const LINKED_DIRS: &[(&str, &str)] = &[
+pub(crate) const LINKED_DIRS: &[(&str, &str)] = &[
     ("bin", "bin"),
     ("lib", "lib"),
     ("lib64", "lib"),

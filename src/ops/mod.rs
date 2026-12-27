@@ -10,3 +10,4 @@ pub mod link;
 pub mod plan;
 pub mod rollback;
 pub mod uninstall;
+pub mod view;

@@ -54,23 +54,27 @@ hook into `execute` once.
 dependency identities, prefix, platform and compiler, recorded for every installed package. The build
 cache (`ops/cache.rs`) looks it up in a shared directory before `execute` builds.
 
+**Done.** Builds see only what they declare (`ops/view.rs`). All builds shared one prefix, so a configure
+script found everything that happened to be installed, and results depended on install order: an
+installed `libuuid` broke later cmake builds on macOS. Now each package has a directory of links to its
+declared dependencies, and its build searches nowhere else in the prefix. Two other ways were rejected:
+hiding undeclared packages in the shared prefix for the time of a build takes programs away from the
+user meanwhile, and passing every dependency's own directory does not work with options like
+`--with-ssl=DIR` that expect one place.
+
 **Next, in this order.**
 
-1. **Builds that see only what they declare.** All builds share one prefix, so a configure script finds
-   everything that happens to be installed. Results depend on install order: an installed `libuuid`
-   broke later cmake builds on macOS. The cache refuses builds that use an undeclared library, but it
-   only sees dynamic libraries, not headers, tools or static libraries.
-2. **Cache over HTTP.** Needs signed entries, because a download server is not a trusted directory.
-3. **Project environments.** A project file lists its packages, a lock file pins them, and
-   `tsi run` and `tsi env` use that set instead of the global one. With the identity, projects share
-   identical builds on disk.
+1. **Cache over HTTP.** Needs signed entries, because a download server is not a trusted directory.
+2. **Project environments.** A project file lists its packages, a lock file pins them, and
+   `tsi run` and `tsi env` use that set instead of the global one. A project is then one more view, and
+   with the identity, projects share identical builds on disk.
 
 ## Roadmap
 
 | Milestone | Contents | Done when |
 | --- | --- | --- |
 | 1. Trustworthy | Checksums for all versions, Intel macOS repaired | No unverified archive in the catalogue; at least 95 % of supported packages build on all four tested platforms |
-| 2. Fast | Build identity and shared cache (done), declared-only builds, cache over HTTP | A new user installs `curl` without compiling |
+| 2. Fast | Build identity and shared cache (done), declared-only builds (done), cache over HTTP | A new user installs `curl` without compiling |
 | 3. Per project | Project file, project lock file | Two projects on one machine use different OpenSSL versions |
 | 4. Known | Missing developer tools added, comparison page, announcement to Intel Mac and HPC users | First package contributed from outside |
 

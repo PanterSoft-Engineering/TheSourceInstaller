@@ -1,4 +1,5 @@
 use crate::core::package::Package;
+use crate::ops::view;
 use crate::ui;
 use anyhow::{Context, Result};
 use console;
@@ -72,18 +73,19 @@ pub fn build(
     source_dir: &Path,
     build_dir: &Path,
     install_dir: &Path,
-    prefix_install: &Path,
+    prefix: &Path,
     isolated: bool,
     verbose: bool,
 ) -> Result<()> {
     std::fs::create_dir_all(build_dir).context("Create build dir")?;
     std::fs::create_dir_all(install_dir).context("Create install dir")?;
 
-    let env = build_env_with_package(prefix_install, pkg, isolated);
+    let deps = &view::dir(prefix, &pkg.name, &pkg.version);
+    let env = build_env_with_package(prefix, pkg, isolated);
     let env_ref: &[(String, String)] = &env;
 
     for patch in &pkg.patches {
-        let patch_path = resolve_patch_path(patch, source_dir, prefix_install);
+        let patch_path = resolve_patch_path(patch, source_dir, prefix);
         if !patch_path.exists() {
             anyhow::bail!(
                 "Patch file not found: {} (resolved to {}). \
@@ -123,50 +125,13 @@ pub fn build(
     let install_path = install_dir.to_string_lossy();
 
     match pkg.build_system.as_str() {
-        "autotools" => build_autotools(
-            pkg,
-            source_dir,
-            build_dir,
-            install_dir,
-            prefix_install,
-            &env,
-            verbose,
-        )?,
-        "cmake" => build_cmake(
-            pkg,
-            source_dir,
-            build_dir,
-            install_dir,
-            prefix_install,
-            &env,
-            verbose,
-        )?,
-        "meson" => build_meson(
-            pkg,
-            source_dir,
-            build_dir,
-            install_dir,
-            prefix_install,
-            &env,
-            verbose,
-        )?,
-        "make" => build_make(
-            pkg,
-            source_dir,
-            build_dir,
-            install_dir,
-            prefix_install,
-            &env,
-            verbose,
-        )?,
-        "custom" => build_custom(
-            pkg,
-            source_dir,
-            prefix_install,
-            &install_path,
-            &env,
-            verbose,
-        )?,
+        "autotools" => {
+            build_autotools(pkg, source_dir, build_dir, install_dir, deps, &env, verbose)?
+        }
+        "cmake" => build_cmake(pkg, source_dir, build_dir, install_dir, deps, &env, verbose)?,
+        "meson" => build_meson(pkg, source_dir, build_dir, install_dir, deps, &env, verbose)?,
+        "make" => build_make(pkg, source_dir, build_dir, install_dir, deps, &env, verbose)?,
+        "custom" => build_custom(pkg, source_dir, deps, &install_path, &env, verbose)?,
         // Handled before any of this in ops::install; reaching build() means a
         // caller bypassed that, so say so rather than silently doing nothing.
         "meta" => anyhow::bail!("Metapackage {} has nothing to build", pkg.name),
@@ -314,7 +279,7 @@ fn cached_macosx_sdk_path() -> Option<String> {
         .clone()
 }
 
-fn resolve_patch_path(patch: &str, source_dir: &Path, prefix_install: &Path) -> PathBuf {
+fn resolve_patch_path(patch: &str, source_dir: &Path, prefix: &Path) -> PathBuf {
     let p = Path::new(patch);
     if p.is_absolute() {
         return p.to_path_buf();
@@ -323,34 +288,48 @@ fn resolve_patch_path(patch: &str, source_dir: &Path, prefix_install: &Path) -> 
     if under_source.exists() {
         return under_source;
     }
-    if let Some(prefix_root) = prefix_install.parent() {
-        let under_prefix = prefix_root.join("patches").join(p);
-        if under_prefix.exists() {
-            return under_prefix;
-        }
+    let under_prefix = prefix.join("patches").join(p);
+    if under_prefix.exists() {
+        return under_prefix;
     }
     p.to_path_buf()
 }
 
-/// The environment of every build step of `pkg`. `prefix` is the shared install directory.
+/// The environment of every build step of `pkg`.
 pub(crate) fn build_env_with_package(
     prefix: &Path,
     pkg: &Package,
     isolated: bool,
 ) -> Vec<(String, String)> {
-    let install_prefix = prefix.to_string_lossy().to_string();
-    let mut env = build_env_base(prefix, isolated);
+    let deps = view::dir(prefix, &pkg.name, &pkg.version);
+    let mut env = build_env_base(prefix, &deps, isolated);
+    let deps = deps.to_string_lossy();
     for (k, v) in &pkg.env {
-        env.push((k.clone(), expand_build_vars(v, &install_prefix)));
+        env.push((k.clone(), expand_build_vars(v, &deps)));
     }
     env
 }
 
-fn build_env_base(prefix: &Path, isolated: bool) -> Vec<(String, String)> {
-    let bin = prefix.join("bin");
-    let lib = prefix.join("lib");
-    let include = prefix.join("include");
+/// The entries of a search path, without those of the shared prefix: a user who
+/// works with installed packages has it in PATH, and a build must not see it.
+fn without_shared(path: &str, prefix: &Path) -> String {
+    let shared = prefix.join("install");
+    let real = shared.canonicalize().unwrap_or_else(|_| shared.clone());
+    let entries = std::env::split_paths(path).filter(|entry| {
+        !entry.starts_with(&shared) && !entry.canonicalize().is_ok_and(|e| e.starts_with(&real))
+    });
+    // Entries that came out of a search path can be joined to one again.
+    std::env::join_paths(entries)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `deps` is the package's view: the only installed packages its build may find.
+fn build_env_base(prefix: &Path, deps: &Path, isolated: bool) -> Vec<(String, String)> {
+    let lib = deps.join("lib");
+    let include = deps.join("include");
     let pkgconfig = lib.join("pkgconfig");
+    let tools = view::tools(prefix, isolated);
 
     let path_sep = if cfg!(windows) { ";" } else { ":" };
 
@@ -361,14 +340,36 @@ fn build_env_base(prefix: &Path, isolated: bool) -> Vec<(String, String)> {
             "/bin".to_string()
         }
     } else {
-        std::env::var("PATH").unwrap_or_default()
+        without_shared(&std::env::var("PATH").unwrap_or_default(), prefix)
     };
 
-    let new_path = if base_path.is_empty() {
-        bin.to_string_lossy().to_string()
-    } else {
-        format!("{}{}{}", bin.display(), path_sep, base_path)
-    };
+    let new_path = std::iter::once(deps)
+        .chain(tools.iter().map(PathBuf::as_path))
+        .map(|dir| dir.join("bin").to_string_lossy().into_owned())
+        .chain((!base_path.is_empty()).then_some(base_path))
+        .collect::<Vec<_>>()
+        .join(path_sep);
+    // The runtime of an installed gcc, which nobody declares.
+    let runtimes: Vec<PathBuf> = tools
+        .iter()
+        .map(|dir| dir.join("lib"))
+        .filter(|lib| std::fs::read_dir(lib).is_ok_and(|mut d| d.next().is_some()))
+        .collect();
+    // Only for programs that run during the build: nothing is linked from there.
+    let search: Vec<PathBuf> = std::iter::once(lib.clone())
+        .chain(tools.iter().map(|dir| view::runtime(dir)))
+        .collect();
+    let search = search
+        .iter()
+        .map(|dir| dir.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(path_sep);
+    let mut ldflags = default_ldflags(&lib);
+    if !cfg!(windows) {
+        for runtime in &runtimes {
+            ldflags.push_str(&format!(" -Wl,-rpath,{}", runtime.display()));
+        }
+    }
 
     let mut env = vec![
         ("PATH".to_string(), new_path),
@@ -378,10 +379,10 @@ fn build_env_base(prefix: &Path, isolated: bool) -> Vec<(String, String)> {
         ),
         (
             "CMAKE_PREFIX_PATH".to_string(),
-            prefix.to_string_lossy().to_string(),
+            deps.to_string_lossy().to_string(),
         ),
         ("CPPFLAGS".to_string(), default_cppflags(&include)),
-        ("LDFLAGS".to_string(), default_ldflags(&lib)),
+        ("LDFLAGS".to_string(), ldflags),
     ];
 
     // macOS: the fallback path, not DYLD_LIBRARY_PATH. DYLD_LIBRARY_PATH is searched
@@ -395,53 +396,27 @@ fn build_env_base(prefix: &Path, isolated: bool) -> Vec<(String, String)> {
     #[cfg(target_os = "macos")]
     env.push((
         "DYLD_FALLBACK_LIBRARY_PATH".to_string(),
-        format!("{}:/usr/local/lib:/usr/lib", lib.to_string_lossy()),
+        format!("{search}:/usr/local/lib:/usr/lib"),
     ));
     #[cfg(not(target_os = "macos"))]
-    env.push((
-        "LD_LIBRARY_PATH".to_string(),
-        lib.to_string_lossy().to_string(),
-    ));
+    env.push(("LD_LIBRARY_PATH".to_string(), search));
 
     // Some Python-based build tools (e.g. meson installed via `setup.py install`)
     // end up as a single `.egg` without standalone `dist-info`/`egg-info` directories.
     // The generated wrapper uses `importlib.metadata`, which requires that the *egg file*
     // itself is present on `sys.path` (via PYTHONPATH), not just the containing directory.
-    let mut py_paths: Vec<String> = Vec::new();
-    if let Ok(prefix_entries) = std::fs::read_dir(prefix) {
-        for entry in prefix_entries.flatten() {
-            let file_name = entry.file_name();
-            let file_name = file_name.to_string_lossy();
-            if !file_name.starts_with("meson-") {
-                continue;
-            }
-            let meson_dir = entry.path();
-            let lib_dir = meson_dir.join("lib");
-            if !lib_dir.is_dir() {
-                continue;
-            }
-            if let Ok(py_entries) = std::fs::read_dir(&lib_dir) {
-                for py_entry in py_entries.flatten() {
-                    let py_name = py_entry.file_name().to_string_lossy().to_string();
-                    if !py_name.starts_with("python") {
-                        continue;
-                    }
-                    let site_packages_dir = py_entry.path().join("site-packages");
-                    if !site_packages_dir.is_dir() {
-                        continue;
-                    }
-                    if let Ok(site_entries) = std::fs::read_dir(&site_packages_dir) {
-                        for site_entry in site_entries.flatten() {
-                            let p = site_entry.path();
-                            if p.extension().and_then(|e| e.to_str()) == Some("egg") {
-                                py_paths.push(p.to_string_lossy().to_string());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let py_paths: Vec<String> = std::fs::read_dir(&lib)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("python"))
+        .filter_map(|entry| std::fs::read_dir(entry.path().join("site-packages")).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "egg"))
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
     if !py_paths.is_empty() {
         let existing = std::env::var("PYTHONPATH").unwrap_or_default();
         let new_py_path = if existing.is_empty() {
@@ -604,7 +579,7 @@ fn run_cmd(
 /// library links no termcap library and every dependent dies on an undefined
 /// `UP`.
 ///
-/// `$TSI_INSTALL_DIR` expands to the shared prefix here, matching
+/// `$TSI_INSTALL_DIR` expands to the package's view here, matching
 /// `configure_args` in the same build system -- an autotools package never has
 /// to name its own install directory, because configure was already told it.
 fn autotools_make_args(pkg: &Package, deps_prefix: &str) -> Vec<String> {
@@ -1049,7 +1024,8 @@ mod tests {
         // Documented merge semantics: a package's env value replaces the
         // default outright. Overriding LDFLAGS therefore drops the rpath, which
         // is worth knowing when a package needs to set it.
-        assert_eq!(effective, "-L/p/lib -lcustom");
+        let view = view::dir(Path::new("/p"), "p", "1");
+        assert_eq!(effective, format!("-L{}/lib -lcustom", view.display()));
     }
 
     /// `TSI_JOBS` is process-global, so these assertions share one test rather
@@ -1116,7 +1092,8 @@ mod tests {
             .rfind(|(k, _)| k == "CPPFLAGS")
             .map(|(_, v)| v.clone())
             .unwrap();
-        assert_eq!(effective, "-I/p/include");
+        let view = view::dir(Path::new("/p"), "p", "1");
+        assert_eq!(effective, format!("-I{}/include", view.display()));
         assert!(!effective.contains("-idirafter"), "{effective}");
     }
 
@@ -1262,10 +1239,10 @@ mod tests {
     }
 
     #[test]
-    fn autotools_make_args_reach_make_and_name_the_shared_prefix() {
+    fn autotools_make_args_reach_make_and_name_the_view() {
         // They were dropped on the floor: an autotools package could declare
         // make_args and nothing passed them to make. readline is the case that
-        // needs them, and the path it needs is the shared prefix, where its
+        // needs them, and the path it needs is the view, where its
         // dependencies were linked -- not its own still-empty install dir.
         let pkg = pkg_with_make_args(r#"["SHLIB_LIBS=-L$TSI_INSTALL_DIR/lib -ltinfow"]"#);
         assert_eq!(
@@ -1288,5 +1265,20 @@ mod tests {
         env.push(pair("CPPFLAGS", "-DOWN"));
         mirror_cppflags(&mut env);
         assert!(env.contains(&pair("CXXFLAGS", "-DOWN")));
+    }
+
+    #[test]
+    fn the_shared_prefix_in_the_users_path_does_not_reach_a_build() {
+        let temp = tempfile::tempdir().unwrap();
+        let prefix = temp.path();
+        std::fs::create_dir_all(prefix.join("install/bin")).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        let mine = prefix.join("bin");
+        let entries = [prefix.join("install/bin"), mine.clone()];
+        let path = std::env::join_paths(entries).unwrap();
+        assert_eq!(
+            without_shared(path.to_str().unwrap(), prefix),
+            mine.to_str().unwrap()
+        );
     }
 }
