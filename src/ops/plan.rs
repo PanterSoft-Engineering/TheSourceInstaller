@@ -59,6 +59,7 @@ pub struct ExecuteOptions<'a> {
 /// Fetches, builds, links and records every package of a plan, in order.
 pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -> Result<()> {
     let cache = opts.config.cache_dir().map(|dir| Cache::new(&dir));
+    view::repair(opts.prefix, db).context("Complete the views of installed packages")?;
     for pkg in packages {
         // Checked per package: the toolchain may become complete along the way.
         let isolated = opts.config.strict_isolation
@@ -110,16 +111,24 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             }
             ui::output::section(format!("Building {} {}", pkg.name, pkg.version));
         }
-        if !is_meta {
-            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)?;
+        let built = if is_meta {
+            Ok(())
+        } else {
+            discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)
         }
-        let built = install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose);
-        if built.is_err() && db.get(&pkg.name).is_none_or(|p| p.version != pkg.version) {
-            view::remove(opts.prefix, &install_dir(pkg, opts.prefix))?;
-        }
+        .and_then(|()| install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose));
         // Also after a failure: a version that stays installed gets its own files back.
-        view::refresh(opts.prefix, &pkg.name, db)?;
-        built?;
+        let views = view::refresh(opts.prefix, &pkg.name, db);
+        if let Err(e) = built {
+            if db.get(&pkg.name).is_none_or(|p| p.version != pkg.version) {
+                let _ = view::remove(opts.prefix, &install_dir(pkg, opts.prefix));
+            }
+            if let Err(views) = views {
+                ui::output::warning(format!("Views were not updated: {views:#}"));
+            }
+            return Err(e);
+        }
+        views?;
         if !is_meta {
             // Checked with and without a cache: what is built on top of this package
             // must not count as identified either.
@@ -207,7 +216,8 @@ fn discard_other_tree(
         None => {
             // As a value first: that sorts `env`, which otherwise differs between runs.
             let definition = serde_json::to_value(pkg).context("Describe the build")?;
-            let inputs = format!("{definition}{:?}", identity::patches(pkg, prefix));
+            let patches = identity::patches(pkg, prefix);
+            let inputs = format!("{} {definition}{patches:?}", identity::RECIPE);
             format!("unidentified {}", sha256::sha256_hex(inputs.as_bytes()))
         }
     };

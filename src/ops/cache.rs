@@ -186,9 +186,9 @@ impl Drop for Staging {
 
 /// Why this build may not run on a machine that restores it, or None.
 ///
-/// All builds share one prefix, so a configure script finds whatever happens to
-/// be installed there or on the machine. Such a build runs here, but where it is
-/// restored the library is missing.
+/// Builds search only their view, but a configure script also finds what is installed
+/// on the machine, and a definition can name a fixed path. Such a build runs here, but
+/// where it is restored the library is missing.
 pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Option<String> {
     let mut declared = db.closure(pkg.dependencies.iter().chain(&pkg.build_dependencies));
     declared.insert(pkg.name.clone());

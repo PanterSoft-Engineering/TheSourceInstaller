@@ -475,3 +475,32 @@ fn a_failed_rebuild_keeps_what_the_installed_version_needs() {
     assert!(!ok);
     assert!(!view.exists());
 }
+
+#[test]
+fn a_failed_upgrade_does_not_spoil_the_rollback_to_that_version() {
+    let f = Fixture::new();
+    let publish = |version: &str, commands: &[&str]| {
+        f.publish_version("tool", version, &["low"], commands);
+        f.run(
+            &["update", "--local", f.root.join("defs").to_str().unwrap()],
+            &f.cache(),
+        );
+    };
+    f.publish("low", &[], &[LIB]);
+    f.fresh_machine();
+    publish("1", &[TOOL]);
+    f.run(&["install", "tool"], &f.cache());
+    publish("2", &[TOOL]);
+    f.run(&["upgrade", "tool"], &f.cache());
+    f.run(&["rollback", "tool"], &f.cache());
+
+    publish("2", &["exit 1"]);
+    let (ok, _) = f.try_run(&["upgrade", "tool"], &f.cache());
+    assert!(!ok);
+    let view = f.prefix().join("views/tool-1");
+    assert!(view.join("bin/tool").exists());
+    if f.prefix().join("install/tool-2/bin/tool").exists() {
+        f.run(&["rollback", "tool"], &f.cache());
+        assert!(f.prefix().join("views/tool-2/lib/liblow.so.1").exists());
+    }
+}

@@ -8,7 +8,7 @@
 //! replaced.
 
 use crate::core::bootstrap::BOOTSTRAP_PACKAGES;
-use crate::core::database::Database;
+use crate::core::database::{Database, InstalledPackage};
 use crate::core::identity::TOOLCHAIN;
 use crate::core::package::{parse_package_spec, Package};
 use crate::ops::link::LINKED_DIRS;
@@ -26,6 +26,10 @@ pub const VIEWS: &str = "views";
 const COMPILERS: &str = ".compilers";
 /// The programs that replace the system's in an isolated build.
 const BOOTSTRAP: &str = ".bootstrap";
+/// In a tool directory: the libraries its programs load.
+const RUNTIME: &str = "runtime";
+/// Marks a view that is being built against. It lacks the package's own files.
+const BUILDING: &str = ".building";
 
 pub fn dir(prefix: &Path, name: &str, version: &str) -> PathBuf {
     prefix.join(VIEWS).join(format!("{name}-{version}"))
@@ -45,7 +49,15 @@ pub fn tools(prefix: &Path, isolated: bool) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Makes the view for building `pkg`. Its dependencies must be installed.
+/// Where the programs in the tool directory `tools` find libraries, for those that
+/// do not record it themselves: a bootstrapped gcc does not.
+pub fn runtime(tools: &Path) -> PathBuf {
+    tools.join(RUNTIME)
+}
+
+/// Makes the view for building `pkg`. Its dependencies must be installed. A version
+/// that is installed already gets its own files back from `refresh`, or from `repair`
+/// if TSI is interrupted before.
 pub fn create(prefix: &Path, pkg: &Package, db: &Database) -> Result<()> {
     refresh_tools(prefix, db)?;
     let specs: Vec<String> = pkg
@@ -55,28 +67,41 @@ pub fn create(prefix: &Path, pkg: &Package, db: &Database) -> Result<()> {
         .cloned()
         .collect();
     let sources = dependencies(&pkg.name, &specs, db);
-    populate(&dir(prefix, &pkg.name, &pkg.version), &sources)
+    let view = dir(prefix, &pkg.name, &pkg.version);
+    populate(&view, &sources, Some(BUILDING))
 }
 
 /// Brings the views up to date after `name` was installed, replaced or removed: its
 /// own, which then contains the package itself, and those of everything built on it.
-///
-/// A package installed by a TSI without views has none and needs none.
 pub fn refresh(prefix: &Path, name: &str, db: &Database) -> Result<()> {
     if TOOLCHAIN.contains(&name) || BOOTSTRAP_PACKAGES.contains(&name) {
         refresh_tools(prefix, db)?;
     }
     for p in db.list() {
-        let view = dir(prefix, &p.name, &p.version);
-        let concerned = p.name == name || db.closure(p.dependencies.iter()).contains(name);
-        if !concerned || !view.is_dir() {
-            continue;
+        if p.name == name || db.closure(p.dependencies.iter()).contains(name) {
+            complete(prefix, p, db)?;
         }
-        let mut sources = vec![Source::all(&p.install_path)];
-        sources.extend(dependencies(&p.name, &p.dependencies, db));
-        populate(&view, &sources)?;
     }
     Ok(())
+}
+
+/// Completes the views that an interrupted run left missing or without the package's
+/// own files.
+pub fn repair(prefix: &Path, db: &Database) -> Result<()> {
+    for p in db.list() {
+        let view = dir(prefix, &p.name, &p.version);
+        if !view.is_dir() || view.join(BUILDING).exists() {
+            complete(prefix, p, db)?;
+        }
+    }
+    Ok(())
+}
+
+/// The view of an installed package: its own files and those of its dependencies.
+fn complete(prefix: &Path, p: &InstalledPackage, db: &Database) -> Result<()> {
+    let mut sources = vec![Source::all(&p.install_path)];
+    sources.extend(dependencies(&p.name, &p.dependencies, db));
+    populate(&dir(prefix, &p.name, &p.version), &sources, None)
 }
 
 /// Removes the view that belongs to `install_path`, the directory of one build.
@@ -112,7 +137,10 @@ fn refresh_tools(prefix: &Path, db: &Database) -> Result<()> {
         if sources.is_empty() {
             remove_dir(&view)?;
         } else {
-            populate(&view, &sources)?;
+            populate(&view, &sources, None)?;
+            let all = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let libs = directories(&dependencies("", &all, db), "lib");
+            merge(&libs, &runtime(&view))?;
         }
     }
     Ok(())
@@ -149,28 +177,43 @@ fn dependencies(own_name: &str, specs: &[String], db: &Database) -> Vec<Source> 
         .collect()
 }
 
-/// Fills `view` with links to `sources`. Made beside it and renamed, so that an
-/// interrupted run leaves the old view or none, not half of one.
-fn populate(view: &Path, sources: &[Source]) -> Result<()> {
-    let name = view.file_name().context("View has no name")?;
-    let staging = view.with_file_name(format!("{}.tmp", name.to_string_lossy()));
+/// The directories of `sources` that belong into `target` of a view.
+fn directories(sources: &[Source], target: &str) -> Vec<PathBuf> {
+    sources
+        .iter()
+        .filter(|s| target == "bin" || !s.programs_only)
+        .flat_map(|s| {
+            LINKED_DIRS
+                .iter()
+                .filter(|(_, to)| *to == target)
+                .map(|(from, _)| s.install_path.join(from))
+        })
+        .filter(|dir| dir.is_dir())
+        .collect()
+}
+
+/// Fills `view` with links to `sources` and an empty file `mark`. Made beside it and
+/// renamed, so that an interrupted run leaves the old view or none, not half of one.
+fn populate(view: &Path, sources: &[Source], mark: Option<&str>) -> Result<()> {
+    let name = view
+        .file_name()
+        .context("View has no name")?
+        .to_string_lossy();
+    let staging = view.with_file_name(format!("{name}.tmp"));
+    let replaced = view.with_file_name(format!("{name}.old"));
     remove_dir(&staging)?;
+    remove_dir(&replaced)?;
     for target in ["bin", "lib", "include", "share"] {
-        let dirs: Vec<PathBuf> = sources
-            .iter()
-            .filter(|s| target == "bin" || !s.programs_only)
-            .flat_map(|s| {
-                LINKED_DIRS
-                    .iter()
-                    .filter(|(_, to)| *to == target)
-                    .map(|(from, _)| s.install_path.join(from))
-            })
-            .filter(|dir| dir.is_dir())
-            .collect();
-        merge(&dirs, &staging.join(target))?;
+        merge(&directories(sources, target), &staging.join(target))?;
     }
-    remove_dir(view)?;
-    fs::rename(&staging, view).with_context(|| format!("Create {}", view.display()))
+    if let Some(mark) = mark {
+        fs::write(staging.join(mark), "").context("Mark the view")?;
+    }
+    if view.exists() {
+        fs::rename(view, &replaced).with_context(|| format!("Replace {}", view.display()))?;
+    }
+    fs::rename(&staging, view).with_context(|| format!("Create {}", view.display()))?;
+    remove_dir(&replaced)
 }
 
 /// One directory with the content of all `sources`. A subdirectory that only one of
@@ -308,9 +351,6 @@ mod tests {
         p.install("zlib", "2", &[], &["lib/libz.so"]);
         refresh(p.path(), "zlib", &p.db).unwrap();
         assert_eq!(p.read("app-1/lib/libz.so").unwrap(), "zlib 2");
-        // Installed without a view: none appears.
-        assert!(!p.path().join("views/png-1").exists());
-
         p.db.remove("zlib").unwrap();
         refresh(p.path(), "zlib", &p.db).unwrap();
         assert_eq!(p.read("app-1/lib/libz.so"), None);
@@ -322,19 +362,39 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_run_is_repaired() {
+        let mut p = Prefix::new();
+        p.install("zlib", "1", &[], &["lib/libz.so"]);
+        p.install("app", "1", &["zlib"], &["lib/libapp.so"]);
+        // Interrupted while app is built again.
+        p.create("app", &["zlib"]);
+        assert_eq!(p.read("app-1/lib/libapp.so"), None);
+        repair(p.path(), &p.db).unwrap();
+        assert!(p.read("app-1/lib/libapp.so").is_some());
+        assert!(p.read("app-1/lib/libz.so").is_some());
+        // Interrupted while a view is replaced.
+        fs::remove_dir_all(p.path().join("views/app-1")).unwrap();
+        repair(p.path(), &p.db).unwrap();
+        assert!(p.read("app-1/lib/libapp.so").is_some());
+    }
+
+    #[test]
     fn compilers_serve_every_build_but_their_libraries_do_not() {
         let mut p = Prefix::new();
         p.create("app", &[]);
         assert!(tools(p.path(), true).is_empty());
 
         p.install("llvm", "1", &[], &["bin/opt", "lib/libLLVM.so"]);
-        p.install("gcc", "1", &[], &["bin/gcc", "lib64/libstdc++.so"]);
+        p.install("mpfr", "1", &[], &["lib/libmpfr.so"]);
+        p.install("gcc", "1", &["mpfr"], &["bin/gcc", "lib64/libstdc++.so"]);
         p.install("sed", "1", &[], &["bin/sed"]);
         p.create("app", &[]);
         assert!(p.read(".compilers/bin/opt").is_some());
         assert!(p.read(".compilers/bin/gcc").is_some());
         assert!(p.read(".compilers/lib/libstdc++.so").is_some());
         assert_eq!(p.read(".compilers/lib/libLLVM.so"), None);
+        assert_eq!(p.read(".compilers/lib/libmpfr.so"), None);
+        assert!(p.read(".compilers/runtime/libmpfr.so").is_some());
         assert_eq!(p.read(".compilers/bin/sed"), None);
         assert!(p.read(".bootstrap/bin/sed").is_some());
         assert_eq!(tools(p.path(), false).len(), 1);

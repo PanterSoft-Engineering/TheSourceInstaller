@@ -355,6 +355,15 @@ fn build_env_base(prefix: &Path, deps: &Path, isolated: bool) -> Vec<(String, St
         .map(|dir| dir.join("lib"))
         .filter(|lib| std::fs::read_dir(lib).is_ok_and(|mut d| d.next().is_some()))
         .collect();
+    // Only for programs that run during the build: nothing is linked from there.
+    let search: Vec<PathBuf> = std::iter::once(lib.clone())
+        .chain(tools.iter().map(|dir| view::runtime(dir)))
+        .collect();
+    let search = search
+        .iter()
+        .map(|dir| dir.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(path_sep);
     let mut ldflags = default_ldflags(&lib);
     if !cfg!(windows) {
         for runtime in &runtimes {
@@ -387,17 +396,10 @@ fn build_env_base(prefix: &Path, deps: &Path, isolated: bool) -> Vec<(String, St
     #[cfg(target_os = "macos")]
     env.push((
         "DYLD_FALLBACK_LIBRARY_PATH".to_string(),
-        format!("{}:/usr/local/lib:/usr/lib", lib.to_string_lossy()),
+        format!("{search}:/usr/local/lib:/usr/lib"),
     ));
     #[cfg(not(target_os = "macos"))]
-    env.push((
-        "LD_LIBRARY_PATH".to_string(),
-        std::iter::once(&lib)
-            .chain(&runtimes)
-            .map(|dir| dir.to_string_lossy())
-            .collect::<Vec<_>>()
-            .join(path_sep),
-    ));
+    env.push(("LD_LIBRARY_PATH".to_string(), search));
 
     // Some Python-based build tools (e.g. meson installed via `setup.py install`)
     // end up as a single `.egg` without standalone `dist-info`/`egg-info` directories.
@@ -577,7 +579,7 @@ fn run_cmd(
 /// library links no termcap library and every dependent dies on an undefined
 /// `UP`.
 ///
-/// `$TSI_INSTALL_DIR` expands to the shared prefix here, matching
+/// `$TSI_INSTALL_DIR` expands to the package's view here, matching
 /// `configure_args` in the same build system -- an autotools package never has
 /// to name its own install directory, because configure was already told it.
 fn autotools_make_args(pkg: &Package, deps_prefix: &str) -> Vec<String> {
@@ -1022,7 +1024,8 @@ mod tests {
         // Documented merge semantics: a package's env value replaces the
         // default outright. Overriding LDFLAGS therefore drops the rpath, which
         // is worth knowing when a package needs to set it.
-        assert_eq!(effective, "-L/p/views/p-1/lib -lcustom");
+        let view = view::dir(Path::new("/p"), "p", "1");
+        assert_eq!(effective, format!("-L{}/lib -lcustom", view.display()));
     }
 
     /// `TSI_JOBS` is process-global, so these assertions share one test rather
@@ -1089,7 +1092,8 @@ mod tests {
             .rfind(|(k, _)| k == "CPPFLAGS")
             .map(|(_, v)| v.clone())
             .unwrap();
-        assert_eq!(effective, "-I/p/views/p-1/include");
+        let view = view::dir(Path::new("/p"), "p", "1");
+        assert_eq!(effective, format!("-I{}/include", view.display()));
         assert!(!effective.contains("-idirafter"), "{effective}");
     }
 
@@ -1235,10 +1239,10 @@ mod tests {
     }
 
     #[test]
-    fn autotools_make_args_reach_make_and_name_the_shared_prefix() {
+    fn autotools_make_args_reach_make_and_name_the_view() {
         // They were dropped on the floor: an autotools package could declare
         // make_args and nothing passed them to make. readline is the case that
-        // needs them, and the path it needs is the shared prefix, where its
+        // needs them, and the path it needs is the view, where its
         // dependencies were linked -- not its own still-empty install dir.
         let pkg = pkg_with_make_args(r#"["SHLIB_LIBS=-L$TSI_INSTALL_DIR/lib -ltinfow"]"#);
         assert_eq!(
