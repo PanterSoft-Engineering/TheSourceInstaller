@@ -134,13 +134,14 @@ tsi info git
 
 ## Environment Variables
 
-While TSI builds a package, it sets these variables so the build finds its dependencies:
+While TSI builds a package, it sets these variables so the build finds its dependencies.
+`<view>` is `~/.tsi/views/<name>-<version>`, which has links to the packages it declares:
 
-- `PATH`: Includes `~/.tsi/install/bin` (or `%USERPROFILE%\.tsi\install\bin` on Windows)
-- `PKG_CONFIG_PATH`: Includes `~/.tsi/install/lib/pkgconfig`
-- `LD_LIBRARY_PATH`: Includes `~/.tsi/install/lib` (Unix)
-- `CPPFLAGS`: Includes `-I~/.tsi/install/include`
-- `LDFLAGS`: Includes `-L~/.tsi/install/lib`
+- `PATH`: Includes `<view>/bin`
+- `PKG_CONFIG_PATH`: `<view>/lib/pkgconfig`
+- `LD_LIBRARY_PATH`: Includes `<view>/lib` (Linux)
+- `CPPFLAGS`: Includes `<view>/include`
+- `LDFLAGS`: Includes `-L<view>/lib`
 
 For your own builds, see [Using Installed Packages](../user-guide/using-installed-packages.md).
 

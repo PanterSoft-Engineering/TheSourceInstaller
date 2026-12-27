@@ -24,6 +24,8 @@ const TSI_DIRS: &[&str] = &[
     "build",
     "db",
     "install",
+    "views",
+    "logs",
     "tmp-repo-update",
     "tmp-self-update",
 ];

@@ -10,6 +10,7 @@
 use crate::core::database::Database;
 use crate::core::identity::{Identity, TOOLCHAIN};
 use crate::core::package::Package;
+use crate::ops::view;
 use crate::util::{needed::needed_libraries, sha256};
 use anyhow::{bail, Context, Result};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
@@ -224,6 +225,11 @@ pub fn foreign_libraries(pkg: &Package, install_dir: &Path, db: &Database) -> Op
     }
     if let Some(install) = install_dir.parent() {
         provided.dirs.push(install.join("lib"));
+        // Some libraries record their place in the view of their package.
+        let views = install.with_file_name(view::VIEWS);
+        let names: Vec<_> = provided.dirs.iter().filter_map(|d| d.file_name()).collect();
+        let views: Vec<_> = names.into_iter().map(|name| views.join(name)).collect();
+        provided.dirs.extend(views);
     }
 
     let (mut packages, mut host) = (Vec::new(), BTreeSet::new());

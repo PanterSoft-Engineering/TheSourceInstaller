@@ -45,7 +45,7 @@ TSI prints `Not cached` with the reason when a package
 
 - has no source checksum (or, for git, no fixed commit), or depends on a package without one
 - uses a library that belongs to a package it does not declare as a dependency, or depends on such
-  a package
+  a package. Builds do not search there, so this means its definition names a fixed path
 - uses a library of the machine that no declared package installs, for example one from Homebrew or apt.
   Another machine may not have it
 - was built against, or with a compiler (gcc, clang, binutils), installed by an older TSI, which did not record build identities.

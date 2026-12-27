@@ -2,6 +2,10 @@
 
 TSI supports a strict isolation mode that enforces complete independence from system tools (except during bootstrap).
 
+This is about the tools of the *system*. Which *installed packages* a build can see does not depend on
+it: always only those it declares, see [What a build can see](package-format.md#what-a-build-can-see).
+In strict isolation, the programs of the bootstrap packages are visible in addition.
+
 ## Configuration
 
 Strict isolation is configured via a `tsi.toml` file in your TSI installation directory (e.g., `/opt/tsi/tsi.toml` or `~/.tsi/tsi.toml`).

@@ -190,7 +190,7 @@ run_uninstall() {
     fi
     log_info "Removing TSI from $PREFIX_ABS..."
     # Only what TSI created; the prefix itself goes only if that leaves it empty.
-    for d in packages sources build db install tmp-repo-update tmp-self-update; do
+    for d in packages patches sources build db install views logs tmp-repo-update tmp-self-update; do
         rm -rf "${PREFIX_ABS:?}/$d"
     done
     rm -f "$PREFIX_ABS/bin/tsi" "$PREFIX_ABS/bin/tsi.exe" \

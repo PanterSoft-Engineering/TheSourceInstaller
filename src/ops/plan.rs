@@ -16,6 +16,7 @@ use crate::ops::cache::{foreign_libraries, Cache};
 use crate::ops::fetch;
 use crate::ops::install::install_package;
 use crate::ops::link;
+use crate::ops::view;
 use crate::ui;
 use crate::util::sha256;
 use anyhow::{Context, Result};
@@ -65,7 +66,11 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
             && !bootstrap::is_bootstrap_package(&pkg.name);
 
         let is_meta = pkg.build_system == "meta";
-        let env = build_env_with_package(&opts.prefix.join("install"), pkg, isolated);
+        if !is_meta {
+            view::create(opts.prefix, pkg, db)
+                .with_context(|| format!("Collect the dependencies of {}", pkg.spec()))?;
+        }
+        let env = build_env_with_package(opts.prefix, pkg, isolated);
         let mut id = identity::of(pkg, db, opts.prefix, isolated, &env);
         let mut damaged = false;
         if let (Some(cache), Ok(id), false) = (&cache, &id, is_meta || opts.rebuild) {
@@ -108,7 +113,13 @@ pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -
         if !is_meta {
             discard_other_tree(pkg, opts.prefix, id.as_ref().ok(), db)?;
         }
-        install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose)?;
+        let built = install_package(pkg, opts.prefix, db, opts.force, isolated, opts.verbose);
+        if built.is_err() && db.get(&pkg.name).is_none_or(|p| p.version != pkg.version) {
+            view::remove(opts.prefix, &install_dir(pkg, opts.prefix))?;
+        }
+        // Also after a failure: a version that stays installed gets its own files back.
+        view::refresh(opts.prefix, &pkg.name, db)?;
+        built?;
         if !is_meta {
             // Checked with and without a cache: what is built on top of this package
             // must not count as identified either.
@@ -244,6 +255,7 @@ fn restore(
         .collect();
     db.add(&pkg.name, &pkg.version, &install_dir, &deps)?;
     db.set_build_id(&pkg.name, Some(id.hash.clone()))?;
+    view::refresh(prefix, &pkg.name, db)?;
     // The log of an earlier failed build; the package works now.
     let _ = std::fs::remove_file(log_path(prefix, &pkg.name));
     Ok(true)

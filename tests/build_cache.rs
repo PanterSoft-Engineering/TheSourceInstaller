@@ -390,3 +390,88 @@ fn a_tree_built_with_an_undeclared_library_is_not_reused() {
     let program = std::fs::read(f.prefix().join("install/leaky-1/bin/leaky")).unwrap();
     assert!(!program.ends_with(b"liblow.so.1\0"), "old tree reused");
 }
+
+#[test]
+fn a_build_finds_only_the_packages_it_declares() {
+    let f = Fixture::new();
+    let lib = |name: &str| {
+        format!("mkdir -p $TSI_INSTALL_DIR/bin $TSI_INSTALL_DIR/lib && echo x > $TSI_INSTALL_DIR/lib/lib{name} && printf '#!/bin/sh\\n' > $TSI_INSTALL_DIR/bin/{name}-config && chmod +x $TSI_INSTALL_DIR/bin/{name}-config")
+    };
+    f.publish("low", &[], &[&lib("low")]);
+    f.publish("mid", &["low"], &[&lib("mid")]);
+    f.publish("other", &[], &[&lib("other")]);
+    f.publish(
+        "app",
+        &["mid"],
+        &[
+            "test -f $CMAKE_PREFIX_PATH/lib/libmid && test -f $CMAKE_PREFIX_PATH/lib/liblow",
+            "mid-config && low-config",
+            "test ! -e $CMAKE_PREFIX_PATH/lib/libother",
+            "! command -v other-config",
+            "mkdir -p $TSI_INSTALL_DIR/lib && echo app > $TSI_INSTALL_DIR/lib/libapp",
+            "echo $CMAKE_PREFIX_PATH > $TSI_INSTALL_DIR/lib/view",
+        ],
+    );
+    f.fresh_machine();
+    f.run(&["install", "other"], &f.cache());
+    // As for a user who has the installed programs in PATH.
+    let shared = f.prefix().join("install/bin");
+    let path = format!("{}:{}", shared.display(), std::env::var("PATH").unwrap());
+    let out = Command::new(env!("CARGO_BIN_EXE_tsi"))
+        .args(["install", "app"])
+        .env("PATH", path)
+        .env("TSI_PREFIX", f.prefix())
+        .env("TSI_CACHE_DIR", f.cache())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The place the build recorded keeps working, also for the package's own files
+    // and on a machine that restored it.
+    let view = |f: &Fixture| {
+        let file = f.prefix().join("install/lib/view");
+        PathBuf::from(std::fs::read_to_string(file).unwrap().trim())
+    };
+    assert!(view(&f).join("lib/libmid").exists());
+    assert!(view(&f).join("lib/libapp").exists());
+    f.fresh_machine();
+    let text = f.run(&["install", "app"], &f.cache());
+    assert!(text.contains("Restored app 1 from cache"), "{text}");
+    assert!(view(&f).join("lib/liblow").exists());
+    assert!(view(&f).join("lib/libapp").exists());
+
+    let kept = view(&f);
+    f.run(&["uninstall", "app"], &f.cache());
+    assert!(!kept.exists());
+}
+
+#[test]
+fn a_failed_rebuild_keeps_what_the_installed_version_needs() {
+    let f = Fixture::new();
+    f.publish("low", &[], &[LIB]);
+    f.publish("tool", &["low"], &[TOOL]);
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    let view = f.prefix().join("views/tool-1");
+    assert!(view.join("lib/liblow.so.1").exists());
+
+    f.publish("tool", &[], &["exit 1"]);
+    f.run(
+        &["update", "--local", f.root.join("defs").to_str().unwrap()],
+        &f.cache(),
+    );
+    let (ok, _) = f.try_run(&["install", "--force", "tool"], &f.cache());
+    assert!(!ok);
+    works(&f, "tool");
+    assert!(view.join("lib/liblow.so.1").exists());
+    assert!(view.join("bin/tool").exists());
+
+    f.run(&["uninstall", "tool"], &f.cache());
+    let (ok, _) = f.try_run(&["install", "tool"], &f.cache());
+    assert!(!ok);
+    assert!(!view.exists());
+}

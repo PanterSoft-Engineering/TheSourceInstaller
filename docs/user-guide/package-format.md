@@ -290,6 +290,21 @@ Dependencies can be:
 - `source_dir`: Subdirectory of the fetched tree that holds the build root
 - `platforms`: Platforms this version can build on, e.g. `["linux"]` or `["linux-aarch64", "darwin"]`. Omit it (the default) for portable packages; see [OS-specific configuration](../developer-guide/os-specific-config.md#restricting-a-package-to-some-platforms).
 
+## What a build can see
+
+A build finds the packages listed in `dependencies` and `build_dependencies`, whatever those need in
+turn, and the system. It does **not** find other packages that happen to be installed, so a package
+that builds for you builds for others as well. If a configure script stops finding a library or a
+program, the definition is missing a dependency.
+
+For this, every package has a directory `views/<name>-<version>/` in the TSI prefix with links to the
+packages it declares. It is the only place that TSI puts in the search paths of the build (`PATH`,
+`CPPFLAGS`, `LDFLAGS`, `PKG_CONFIG_PATH`, `CMAKE_PREFIX_PATH`). It stays as long as the package, because
+programs record the path of their libraries, and it follows when a dependency is upgraded. If two
+declared packages have a file of the same name, the one listed first provides it.
+
+One exception: an installed gcc, clang, llvm or binutils serves every build, declared or not.
+
 ## `$TSI_INSTALL_DIR`
 
 Package definitions can write `$TSI_INSTALL_DIR`, and TSI expands it before the
@@ -300,17 +315,18 @@ place:
 | Where | Expands to | Use it for |
 |---|---|---|
 | `make_args` (build_system `make`), `build_commands` | this package's own versioned install dir, `install/<name>-<version>/` | telling the build where to install: `PREFIX=$TSI_INSTALL_DIR` |
-| `configure_args`, `cmake_args`, `meson_args`, `make_args` (build_system `autotools`), `env` values | the shared prefix, `install/` | pointing at what dependencies already installed: `-I$TSI_INSTALL_DIR/include` |
+| `configure_args`, `cmake_args`, `meson_args`, `make_args` (build_system `autotools`), `env` values | the package's view, `views/<name>-<version>/` | pointing at what the declared dependencies installed: `-I$TSI_INSTALL_DIR/include` |
 
 The split is by what you need in each place, not by whim. Packages install into
-their own versioned directory and are symlinked into the shared prefix
-afterwards, so a value naming the package's own directory points at something
+their own versioned directory, so a value naming that directory points at something
 still empty while the package is being built -- useless for finding a
-dependency. Conversely `make` and `build_commands` have no `--prefix` to
+dependency. The view holds only links and is made anew when a dependency changes, so
+nothing may be written there: a directory that the program uses at run time belongs
+into the package, for example `--with-pid-dir=${prefix}/var/run`. Conversely `make` and `build_commands` have no `--prefix` to
 receive, so they have to be told where to install.
 
 `autotools` is the case worth pausing on: it is the one build system where
-`make_args` mean the shared prefix, because TSI passes `--prefix` to configure
+`make_args` mean the view, because TSI passes `--prefix` to configure
 itself, so an autotools package never has to name its own install directory.
 Use `make_args` there for variables configure assigns in the Makefile and does
 not let you override any other way -- `readline` needs
@@ -319,12 +335,12 @@ links no termcap library and everything using it dies on an undefined `UP`.
 
 ### Overriding `CPPFLAGS`
 
-TSI already puts the shared prefix on the include path, but on macOS it uses
+TSI already puts the view on the include path, but on macOS it uses
 `-idirafter`, which loses to `/usr/include`. That is deliberate -- it keeps the
-prefix from shadowing system headers -- but it is wrong when a dependency in the
-prefix *replaces* a system library. `gawk` is the case: macOS ships a
+dependencies from shadowing system headers -- but it is wrong when a dependency
+*replaces* a system library. `gawk` is the case: macOS ships a
 `readline/readline.h` that is really a libedit shim without `history_list()`, so
-gawk has to be told to prefer the prefix's GNU readline:
+gawk has to be told to prefer GNU readline:
 
 ```json
 "dependencies": ["readline"],
@@ -332,7 +348,7 @@ gawk has to be told to prefer the prefix's GNU readline:
 ```
 
 A package's own `CPPFLAGS` replaces TSI's default rather than adding to it, so
-`-I` here wins over `/usr/include`. Reach for this only when a prefix header
+`-I` here wins over `/usr/include`. Reach for this only when a dependency's header
 must beat a system one; otherwise leave the default alone.
 
 ## Example Package Definitions

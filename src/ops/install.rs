@@ -121,7 +121,7 @@ pub fn install_package(
         &source_dir,
         &build_dir,
         &install_dir,
-        &main_install,
+        prefix,
         isolated,
         verbose,
     )
