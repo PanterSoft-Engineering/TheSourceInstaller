@@ -383,11 +383,11 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).context("Open zip")?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).context("Zip entry")?;
-        let name = entry.name();
+        let name = entry.name().context("Zip entry name")?.into_owned();
         if name.contains("..") {
             continue;
         }
-        let out_path = dest.join(name);
+        let out_path = dest.join(&name);
         if !out_path.starts_with(dest) {
             continue;
         }
@@ -680,7 +680,7 @@ mod tests {
         {
             use std::io::Write;
             let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts: zip::write::FileOptions = Default::default();
+            let opts = zip::write::SimpleFileOptions::default();
             zip.start_file("../escaped.txt", opts).unwrap();
             zip.write_all(b"pwned").unwrap();
             zip.start_file("safe.txt", opts).unwrap();
@@ -708,7 +708,7 @@ mod tests {
         {
             use std::io::Write;
             let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts: zip::write::FileOptions = Default::default();
+            let opts = zip::write::SimpleFileOptions::default();
             zip.start_file("pkg-1.0/src/main.c", opts).unwrap();
             zip.write_all(b"int main(){}").unwrap();
             zip.finish().unwrap();
