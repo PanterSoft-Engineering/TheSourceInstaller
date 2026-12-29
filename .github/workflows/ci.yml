@@ -201,9 +201,25 @@ jobs:
     if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     uses: ./.github/workflows/e2e.yml
 
+  # The binaries contain Rust libraries whose licenses ask for their text to be
+  # shipped along. Runs on every change, so a new license shows up before a release.
+  notices:
+    name: Third-party notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5.0.1
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --features cli
+      - run: scripts/notices.sh
+      - uses: actions/upload-artifact@v6.0.0
+        with:
+          name: tsi-notices
+          path: THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+
   release:
     name: Release ${{ needs.version.outputs.version }}
-    needs: [version, build, e2e]
+    needs: [version, build, e2e, notices]
     if: ${{ needs.version.outputs.version != '' }}
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64"]') }}
     permissions:
@@ -238,6 +254,7 @@ jobs:
           files: |
             dist/tsi-*
             dist/SHA256SUMS
+            dist/THIRD-PARTY-NOTICES.txt
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

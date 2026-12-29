@@ -34,4 +34,4 @@ tsi ui                # browse and manage packages interactively
 - **Everything from source:** any version, built into its own prefix, never touching the system.
 - **Nothing to set up:** downloads and unpacking are built in; you only need a C compiler and `make`.
 
-<sub>MIT License</sub>
+<sub>[MIT License](LICENSE)</sub>

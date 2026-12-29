@@ -52,3 +52,4 @@ Cargo.lock
 graphify-out/*
 .validate-logs/
 
+/THIRD-PARTY-NOTICES.txt
