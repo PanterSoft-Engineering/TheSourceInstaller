@@ -731,15 +731,11 @@ fn mirror_cppflags(env: &mut Vec<(String, String)>) {
 /// prefix: it compiled against Homebrew's newer png.h, linked TSI's libpng and
 /// failed on undefined symbols. Whether a package builds must not depend on
 /// what Homebrew has installed. A package's own cmake_args come later and win.
-fn cmake_ignore_homebrew(deps_prefix: &Path) -> Option<String> {
+fn cmake_ignore_homebrew() -> Option<&'static str> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let ignored: Vec<&str> = ["/opt/homebrew", "/usr/local"]
-        .into_iter()
-        .filter(|p| Path::new(p) != deps_prefix)
-        .collect();
-    Some(format!("-DCMAKE_IGNORE_PREFIX_PATH={}", ignored.join(";")))
+    Some("-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local")
 }
 
 fn build_cmake(
@@ -765,7 +761,7 @@ fn build_cmake(
         "-B".to_string(),
         build_dir.to_string_lossy().to_string(),
     ];
-    cmake_args.extend(cmake_ignore_homebrew(deps_prefix));
+    cmake_args.extend(cmake_ignore_homebrew().map(String::from));
     cmake_args.extend(
         pkg.cmake_args
             .iter()
@@ -971,13 +967,8 @@ mod tests {
     #[test]
     fn cmake_does_not_search_homebrew() {
         assert_eq!(
-            cmake_ignore_homebrew(Path::new("/p/install")).unwrap(),
+            cmake_ignore_homebrew().unwrap(),
             "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local"
-        );
-        // A TSI prefix that is one of them must stay searchable.
-        assert_eq!(
-            cmake_ignore_homebrew(Path::new("/usr/local")).unwrap(),
-            "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew"
         );
     }
 

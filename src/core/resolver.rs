@@ -61,6 +61,14 @@ fn resolve_recursive(
     Ok(())
 }
 
+/// The packages `pkg` depends on, without the version a definition may ask for.
+fn dependency_names(pkg: &Package) -> impl Iterator<Item = String> + '_ {
+    pkg.dependencies
+        .iter()
+        .chain(&pkg.build_dependencies)
+        .map(|spec| parse_package_spec(spec).0)
+}
+
 /// Returns packages in topological build order (dependencies before dependents).
 pub fn get_build_order(packages: &[Package]) -> Vec<Package> {
     let name_to_pkg: HashMap<String, &Package> =
@@ -72,11 +80,8 @@ pub fn get_build_order(packages: &[Package]) -> Vec<Package> {
         // Deduplicate: a dep listed in both `dependencies` and `build_dependencies` would
         // otherwise count twice while the drain loop below only decrements once, stranding
         // the package at a non-zero in-degree and pushing it into the unordered tail.
-        let deps: HashSet<&String> = pkg
-            .dependencies
-            .iter()
-            .chain(pkg.build_dependencies.iter())
-            .filter(|d| **d != pkg.name && name_to_pkg.contains_key(*d))
+        let deps: HashSet<String> = dependency_names(pkg)
+            .filter(|d| *d != pkg.name && name_to_pkg.contains_key(d))
             .collect();
         // infallible: every pkg.name is a key of in_degree (built from the same slice)
         *in_degree.get_mut(&pkg.name).unwrap() += deps.len();
@@ -94,7 +99,7 @@ pub fn get_build_order(packages: &[Package]) -> Vec<Package> {
             order.push(pkg.clone());
         }
         for pkg in packages {
-            if pkg.dependencies.contains(&name) || pkg.build_dependencies.contains(&name) {
+            if dependency_names(pkg).any(|d| d == name) {
                 if let Some(d) = in_degree.get_mut(&pkg.name) {
                     *d = d.saturating_sub(1);
                     if *d == 0 {

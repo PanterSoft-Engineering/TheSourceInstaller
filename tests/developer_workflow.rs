@@ -375,3 +375,24 @@ fn installer_puts_installed_programs_on_path_and_can_undo_it() {
     run("remove_path_setup");
     assert!(!profile().contains(".tsi"), "{}", profile());
 }
+
+#[test]
+fn upgrade_understands_dependencies_with_a_version() {
+    let f = Fixture::new();
+    f.publish("lib", &["1.0"], &[], &[]);
+    f.publish("app", &["1.0"], &["lib@1.0"], &[]);
+    f.publish("tool", &["1.0"], &["lib@1.0"], &[]);
+    f.ok(&["install", "app", "tool"]);
+    f.publish("lib", &["2.0", "1.0"], &[], &[]);
+    f.publish("app", &["2.0", "1.0"], &["lib@2.0"], &[]);
+
+    let (_, stderr) = f.ok(&["upgrade", "app", "lib"]);
+
+    let lib = stderr.find("Upgrading lib").unwrap();
+    let app = stderr.find("Upgrading app").unwrap();
+    assert!(lib < app, "{stderr}");
+    assert!(
+        stderr.contains("Built against the previous lib: tool@1.0\n"),
+        "{stderr}"
+    );
+}

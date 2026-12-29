@@ -1,6 +1,6 @@
 use crate::core::config::Config;
 use crate::core::database::{Database, PreviousVersion};
-use crate::core::package::Package;
+use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
 use crate::ops::plan::{self, ExecuteOptions, StaleDependents};
 use crate::ui;
@@ -87,16 +87,17 @@ pub fn run(args: UpgradeArgs) -> Result<()> {
 /// packages that are up to date themselves.
 fn upgrade_order<'a>(outdated: &'a [Package], registry: &Registry) -> Vec<&'a Package> {
     fn visit<'a>(
-        name: &str,
+        spec: &str,
         outdated: &'a [Package],
         registry: &Registry,
         seen: &mut HashSet<String>,
         order: &mut Vec<&'a Package>,
     ) {
-        if !seen.insert(name.to_string()) {
+        let (name, _) = parse_package_spec(spec);
+        if !seen.insert(name.clone()) {
             return;
         }
-        if let Some(def) = registry.get(name) {
+        if let Some(def) = registry.get(spec) {
             for dep in def.dependencies.iter().chain(&def.build_dependencies) {
                 visit(dep, outdated, registry, seen, order);
             }

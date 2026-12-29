@@ -4,7 +4,7 @@ use crate::ops::build;
 use crate::ops::fetch;
 use crate::ops::link;
 use anyhow::{Context, Result};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn is_dir_empty(dir: &Path) -> Result<bool> {
     let mut entries =
@@ -36,6 +36,26 @@ fn put_back(previous: &Path, install_dir: &Path) -> Result<()> {
         std::fs::remove_dir_all(install_dir).context("Remove the failed install")?;
     }
     std::fs::rename(previous, install_dir).context("Put the installed version back")
+}
+
+/// Where a forced rebuild keeps the working install in `install_dir` until it is done.
+fn set_aside(install_dir: &Path) -> PathBuf {
+    let name = install_dir.file_name().unwrap_or_default();
+    install_dir.with_file_name(format!(".{}.previous", name.to_string_lossy()))
+}
+
+/// Puts back what a killed forced rebuild had set aside, for every installed package:
+/// the next builds may use one of them without building it.
+pub fn restore_interrupted(db: &Database) -> Result<()> {
+    for p in db.list() {
+        let install_dir = Path::new(&p.install_path);
+        let previous = set_aside(install_dir);
+        if previous.exists() {
+            put_back(&previous, install_dir)
+                .with_context(|| format!("Restore {}@{}", p.name, p.version))?;
+        }
+    }
+    Ok(())
 }
 
 /// Fetches, builds, links, and records a package under prefix.
@@ -100,7 +120,7 @@ pub fn install_package(
     // working install of this same version is only wiped on --force, since
     // symlinks in the shared prefix point into it.
     let recorded = db.get(&pkg.name).is_some_and(|i| i.version == pkg.version);
-    let previous = main_install.join(format!(".{}-{}.previous", pkg.name, pkg.version));
+    let previous = set_aside(&install_dir);
     if recorded && previous.exists() {
         // An earlier forced rebuild was killed halfway; what it left is not the working install.
         put_back(&previous, &install_dir)?;
@@ -131,7 +151,13 @@ pub fn install_package(
         if build_result.is_err() {
             put_back(&previous, &install_dir)?;
         } else {
-            std::fs::remove_dir_all(&previous).context("Remove the replaced install")?;
+            // Renamed first: killed while deleting, half of it must not be put back.
+            let replaced = previous.with_extension("replaced");
+            if replaced.exists() {
+                std::fs::remove_dir_all(&replaced).context("Remove an older replaced install")?;
+            }
+            std::fs::rename(&previous, &replaced).context("Retire the replaced install")?;
+            std::fs::remove_dir_all(&replaced).context("Remove the replaced install")?;
         }
     }
     build_result?;

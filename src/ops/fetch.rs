@@ -80,33 +80,11 @@ fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::pat
 
     let urls = candidate_urls(url, &pkg.source.mirrors);
 
-    if !archive_path.exists() || force {
-        download_from_any(&urls, &archive_path)?;
-    }
-
-    // Verify SHA-256 checksum if the package definition supplies one, whether the archive
-    // was just downloaded or reused from a previous run. This catches a truncated/corrupt
-    // file left behind by a failed prior run that would otherwise be handed to extraction.
-    if let Some(expected) = &pkg.source.sha256 {
-        let actual = crate::util::sha256::sha256_file(&archive_path)
-            .context("Computing SHA-256 of archive")?;
-        if actual != expected.to_lowercase() {
-            // Remove the bad file and re-download once before giving up.
-            let _ = std::fs::remove_file(&archive_path);
-            download_from_any(&urls, &archive_path)?;
-            let actual = crate::util::sha256::sha256_file(&archive_path)
-                .context("Computing SHA-256 of re-downloaded archive")?;
-            if actual != expected.to_lowercase() {
-                let _ = std::fs::remove_file(&archive_path);
-                anyhow::bail!(
-                    "SHA-256 mismatch for {}: expected {}, got {}",
-                    archive_path.display(),
-                    expected,
-                    actual
-                );
-            }
-        }
-        log::debug!("SHA-256 verified for {}", archive_path.display());
+    // An archive kept from an earlier run is checked too: a truncated or corrupt one
+    // must not reach the extraction.
+    let expected = pkg.source.sha256.as_deref();
+    if force || !archive_path.exists() || check_sha256(&archive_path, expected).is_err() {
+        download_from_any(&urls, &archive_path, expected)?;
     }
 
     let target_dir = dest_dir.join(format!("{}-{}", pkg.name, pkg.version));
@@ -289,13 +267,21 @@ fn candidate_urls<'a>(url: &'a str, mirrors: &'a [String]) -> Vec<&'a str> {
 /// gets at most two attempts, so a dead host costs seconds, not minutes; a
 /// refusal (404, 403) moves on to the next host too, since a mirror may lack
 /// the file. The error names every host tried.
-fn download_from_any(urls: &[&str], dest: &Path) -> Result<()> {
+fn download_from_any(urls: &[&str], dest: &Path, sha256: Option<&str>) -> Result<()> {
     if let [only] = urls {
-        return download_file_with_retry(only, dest);
+        download_file_with_retry(only, dest)?;
+        return check_sha256(dest, sha256).or_else(|e| {
+            log::warn!("{e:#}. Downloading it once more.");
+            download_file_with_retry(only, dest)?;
+            check_sha256(dest, sha256)
+        });
     }
     let mut failures = Vec::new();
     for url in urls {
-        match download_attempts(url, dest, fetch_attempts().min(2)) {
+        // A host that answers with the wrong file is as useless as one that does not answer.
+        let fetched = download_attempts(url, dest, fetch_attempts().min(2))
+            .and_then(|()| check_sha256(dest, sha256));
+        match fetched {
             Ok(()) => return Ok(()),
             Err(e) => {
                 log::warn!("Download from {} failed: {}. Trying the next host.", url, e);
@@ -307,6 +293,26 @@ fn download_from_any(urls: &[&str], dest: &Path) -> Result<()> {
         "Download failed from every host:\n  {}",
         failures.join("\n  ")
     )
+}
+
+/// Removes `archive` and fails if it does not have the checksum of the definition.
+fn check_sha256(archive: &Path, expected: Option<&str>) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let actual =
+        crate::util::sha256::sha256_file(archive).context("Computing SHA-256 of archive")?;
+    if actual != expected.to_lowercase() {
+        let _ = std::fs::remove_file(archive);
+        anyhow::bail!(
+            "SHA-256 mismatch for {}: expected {}, got {}",
+            archive.display(),
+            expected,
+            actual
+        );
+    }
+    log::debug!("SHA-256 verified for {}", archive.display());
+    Ok(())
 }
 
 /// Download `url` to `dest`, retrying transient failures with backoff
@@ -873,6 +879,30 @@ mod tests {
     }
 
     #[test]
+    fn a_host_with_the_wrong_file_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.tar.gz");
+        let address = |port| format!("http://127.0.0.1:{port}/a.tar.gz");
+        let wrong = address(serve(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npage",
+            5,
+        ));
+        let right = address(serve(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\narchive",
+            1,
+        ));
+        let sum = crate::util::sha256::sha256_hex(b"archive");
+        download_from_any(&[&wrong, &right], &dest, Some(&sum)).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "archive");
+
+        for urls in [&[wrong.as_str()][..], &[&wrong, &wrong]] {
+            let err = download_from_any(urls, &dest, Some(&sum)).unwrap_err();
+            assert!(err.to_string().contains("SHA-256 mismatch"), "{err}");
+            assert!(!dest.exists(), "the wrong file stays");
+        }
+    }
+
+    #[test]
     fn download_falls_over_to_a_working_mirror() {
         let dead = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
         let good = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 1);
@@ -880,7 +910,7 @@ mod tests {
         let dest = dir.path().join("p-1.tar.gz");
         let a = format!("http://127.0.0.1:{dead}/x");
         let b = format!("http://127.0.0.1:{good}/x");
-        download_from_any(&[a.as_str(), b.as_str()], &dest).unwrap();
+        download_from_any(&[a.as_str(), b.as_str()], &dest, None).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
     }
 
@@ -892,7 +922,7 @@ mod tests {
         let dest = dir.path().join("p-1.tar.gz");
         let a = format!("http://127.0.0.1:{one}/x");
         let b = format!("http://127.0.0.1:{two}/x");
-        let err = download_from_any(&[a.as_str(), b.as_str()], &dest).unwrap_err();
+        let err = download_from_any(&[a.as_str(), b.as_str()], &dest, None).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains(&a) && msg.contains(&b), "{msg}");
         assert!(!dest.exists());

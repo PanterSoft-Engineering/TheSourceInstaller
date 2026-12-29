@@ -504,3 +504,27 @@ fn a_failed_upgrade_does_not_spoil_the_rollback_to_that_version() {
         assert!(f.prefix().join("views/tool-2/lib/liblow.so.1").exists());
     }
 }
+
+#[test]
+fn a_killed_forced_rebuild_is_undone_before_anything_else_is_built() {
+    let f = Fixture::new();
+    f.publish("tool", &[], &[TOOL]);
+    f.publish(
+        "app",
+        &["tool"],
+        &[
+            "tool",
+            "mkdir -p $TSI_INSTALL_DIR/lib && touch $TSI_INSTALL_DIR/lib/app",
+        ],
+    );
+    f.fresh_machine();
+    f.run(&["install", "tool"], &f.cache());
+    let install = f.prefix().join("install");
+    std::fs::rename(install.join("tool-1"), install.join(".tool-1.previous")).unwrap();
+    std::fs::create_dir(install.join("tool-1")).unwrap();
+
+    f.run(&["install", "app"], &f.cache());
+
+    works(&f, "tool");
+    assert!(!install.join(".tool-1.previous").exists());
+}

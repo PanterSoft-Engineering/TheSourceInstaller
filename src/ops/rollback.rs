@@ -32,7 +32,7 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
     let deps = prev.dependencies.as_ref().unwrap_or(&pkg.dependencies);
     db.add(name, &prev.version, prev_path, deps)?;
     db.set_build_id(name, prev.build_id.clone())?;
-    view::refresh(prefix, name, db)?;
+    // Before the views: if those fail, the version switched away from stays known.
     db.set_previous(
         name,
         Some(PreviousVersion {
@@ -42,6 +42,7 @@ pub fn rollback_package(name: &str, prefix: &Path, db: &mut Database) -> Result<
             dependencies: Some(pkg.dependencies.clone()),
         }),
     )?;
+    view::refresh(prefix, name, db)?;
     Ok((pkg.version, prev.version))
 }
 

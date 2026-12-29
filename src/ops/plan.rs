@@ -14,7 +14,7 @@ use crate::core::resolver;
 use crate::ops::build::{build_env_with_package, log_path};
 use crate::ops::cache::{foreign_libraries, Cache};
 use crate::ops::fetch;
-use crate::ops::install::install_package;
+use crate::ops::install::{self, install_package};
 use crate::ops::link;
 use crate::ops::view;
 use crate::ui;
@@ -59,6 +59,7 @@ pub struct ExecuteOptions<'a> {
 /// Fetches, builds, links and records every package of a plan, in order.
 pub fn execute(packages: &[Package], db: &mut Database, opts: &ExecuteOptions) -> Result<()> {
     let cache = opts.config.cache_dir().map(|dir| Cache::new(&dir));
+    install::restore_interrupted(db)?;
     view::repair(opts.prefix, db).context("Complete the views of installed packages")?;
     for pkg in packages {
         // Checked per package: the toolchain may become complete along the way.
@@ -286,7 +287,7 @@ pub fn runtime_dependents(name: &str, db: &Database, registry: &Registry) -> Vec
             let deps = registry
                 .get(&spec)
                 .map_or(&p.dependencies, |def| &def.dependencies);
-            deps.iter().any(|d| d == name)
+            deps.iter().any(|d| parse_package_spec(d).0 == name)
         })
         .map(|p| format!("{}@{}", p.name, p.version))
         .collect();

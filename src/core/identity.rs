@@ -173,6 +173,8 @@ fn compute(
         // Through a sorted map: the order of a HashMap changes from run to run.
         "env": pkg.env.iter().collect::<BTreeMap<_, _>>(),
         "dependencies": deps,
+        // In the order of the definition: the first one wins where two provide a file.
+        "dependency_order": [pkg.dependencies, pkg.build_dependencies],
         "toolchain": toolchain,
         "prefix": prefix.to_string_lossy(),
         "isolated": isolated,
@@ -407,6 +409,20 @@ mod tests {
         let one = hash(&p, &db, t.path());
         std::fs::write(t.path().join("patches/a.patch"), "two").unwrap();
         assert_ne!(one, hash(&p, &db, t.path()));
+    }
+
+    #[test]
+    fn the_order_of_the_dependencies_changes_the_identity() {
+        let t = tempfile::tempdir().unwrap();
+        let mut db = Database::new(t.path()).unwrap();
+        for name in ["a", "b"] {
+            db.add(name, "1", t.path(), &[]).unwrap();
+            db.set_build_id(name, Some(name.into())).unwrap();
+        }
+        assert_ne!(
+            hash(&pkg(r#","dependencies":["a","b"]"#), &db, t.path()),
+            hash(&pkg(r#","dependencies":["b","a"]"#), &db, t.path())
+        );
     }
 
     #[test]
