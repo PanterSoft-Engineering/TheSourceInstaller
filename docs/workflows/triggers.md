@@ -13,7 +13,7 @@ This document explains when each workflow runs and what triggers them.
 - **Manual:** `workflow_dispatch` with `bump` = `none` (just run CI) or `major` (release, see below)
 
 **Stages:**
-1. **Lint:** clippy and fmt (Linux, macOS, Windows), actionlint, shellcheck
+1. **Lint:** clippy and fmt (Linux, Windows; macOS not on pull requests), actionlint, shellcheck
 2. **Build:** every release platform via the reusable `build-binaries.yml` (Linux x86_64, aarch64, i686, armv7, armv6, riscv64, ppc64le; macOS and Windows on x86_64 and aarch64), with tests and smoke tests. Pull requests skip the two macOS platforms; `main` and runs started by hand build them
 3. **E2E:** real installs in distro containers via the reusable `e2e.yml`, using the stage-2 binaries
 4. **Release:** `main` only, after everything above is green. Tags and publishes the binaries that were just built.

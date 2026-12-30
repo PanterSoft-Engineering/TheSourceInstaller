@@ -66,19 +66,22 @@ jobs:
     name: Clippy + fmt (${{ matrix.os }})
     # Self-hosted runner where one exists (see "Runners" at the top), hosted
     # otherwise and for fork pull requests.
-    runs-on: ${{ (matrix.self_hosted != '' && !github.event.pull_request.head.repo.fork) && fromJSON(matrix.self_hosted) || matrix.os }}
+    runs-on: >-
+      ${{ !github.event.pull_request.head.repo.fork
+      && (matrix.os == 'ubuntu-latest' && fromJSON('["self-hosted","Linux","X64"]')
+      || matrix.os == 'macos-latest' && fromJSON('["self-hosted","macOS","ARM64"]'))
+      || matrix.os }}
     # The shared Linux runner gets a throwaway container, so rustup never
     # touches its home directory.
-    container: ${{ matrix.container }}
+    container: ${{ matrix.os == 'ubuntu-latest' && 'rust:latest' || '' }}
     strategy:
       fail-fast: false
       # Clippy runs per OS because cfg(windows)/cfg(target_os) code is only
-      # compiled, and so only linted, on its own platform.
+      # compiled, and so only linted, on its own platform. Pull requests skip
+      # macOS, like the macOS binaries below: that runner is not always on, and
+      # every build waits for this job.
       matrix:
-        include:
-          - {os: ubuntu-latest, container: 'rust:latest', self_hosted: '["self-hosted","Linux","X64"]'}
-          - {os: macos-latest, container: '', self_hosted: '["self-hosted","macOS","ARM64"]'}
-          - {os: windows-latest, container: '', self_hosted: ''}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v5.0.1
         with:
@@ -97,7 +100,7 @@ jobs:
       # Container steps run as root; hand the workspace back to the runner's
       # user, or the next job on that runner cannot clean it at checkout.
       - name: Return workspace ownership
-        if: ${{ always() && matrix.container != '' }}
+        if: ${{ always() && matrix.os == 'ubuntu-latest' }}
         run: chown -R "$(stat -c %u:%g "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE"
 
   # A workflow that only parses as YAML can still be broken: an unknown context,
