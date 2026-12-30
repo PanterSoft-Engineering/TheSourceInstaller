@@ -1,8 +1,8 @@
 use crate::core::bootstrap;
+use crate::core::config::Config;
 use crate::core::database::Database;
 use crate::core::registry::Registry;
-use crate::core::resolver;
-use crate::ops::install as ops_install;
+use crate::ops::plan::{self, ExecuteOptions};
 use crate::ui;
 use anyhow::Result;
 use clap::Args;
@@ -21,6 +21,7 @@ pub fn run(args: BootstrapArgs) -> Result<()> {
     let _guard = crate::ops::install_lock::acquire_install_lock(&prefix)?;
     let db_dir = prefix.join("db");
 
+    let config = Config::load(&prefix);
     let registry = Registry::load_from_dir(&packages_dir)?;
     let mut db = Database::new(&db_dir)?;
 
@@ -48,21 +49,18 @@ pub fn run(args: BootstrapArgs) -> Result<()> {
             spec
         ));
 
-        let installed_set = db.installed_set();
-        let packages = resolver::resolve(&registry, spec, &installed_set)?;
-        let order = resolver::get_build_order(&packages);
-
-        for pkg in &order {
-            let use_isolation = false;
-            ops_install::install_package(
-                pkg,
-                &prefix,
-                &mut db,
-                false,
-                use_isolation,
-                args.verbose,
-            )?;
-        }
+        let order = plan::plan(&registry, spec, &db.installed_set())?;
+        plan::execute(
+            &order,
+            &mut db,
+            &ExecuteOptions {
+                prefix: &prefix,
+                config: &config,
+                force: false,
+                rebuild: false,
+                verbose: args.verbose,
+            },
+        )?;
     }
 
     ui::output::section("Bootstrap toolchain installation complete.");

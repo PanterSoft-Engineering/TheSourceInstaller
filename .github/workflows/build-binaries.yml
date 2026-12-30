@@ -170,7 +170,7 @@ jobs:
         env:
           LZMA_API_STATIC: "1"
           TARGET: ${{ matrix.target }}
-        run: cargo test --target "$TARGET"
+        run: cargo test --no-fail-fast --target "$TARGET"
 
       - name: Locate binary
         id: bin

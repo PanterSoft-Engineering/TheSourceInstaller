@@ -54,6 +54,7 @@ autoload -U compinit && compinit
   - `info` - Show package information
   - `update` - Update package repository
   - `self-update` - Update the TSI binary itself
+  - `self-uninstall` - Uninstall TSI itself
   - `doctor` - Check system health
   - `--help`, `--version` - Help and version
 

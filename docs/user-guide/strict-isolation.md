@@ -2,11 +2,15 @@
 
 TSI supports a strict isolation mode that enforces complete independence from system tools (except during bootstrap).
 
+This is about the tools of the *system*. Which *installed packages* a build can see does not depend on
+it: always only those it declares, see [What a build can see](package-format.md#what-a-build-can-see).
+In strict isolation, the programs of the bootstrap packages are visible in addition.
+
 ## Configuration
 
 Strict isolation is configured via a `tsi.toml` file in your TSI installation directory (e.g., `/opt/tsi/tsi.toml` or `~/.tsi/tsi.toml`).
 
-**Note:** You can create the `tsi.toml` file manually. If it does not exist, strict isolation defaults to disabled.
+**Note:** You can create the `tsi.toml` file manually. Without the file, or without the setting, strict isolation is enabled. It takes effect once every bootstrap package is installed (`tsi bootstrap`); until then builds use the system tools.
 
 ### Config File Format
 
@@ -23,8 +27,8 @@ log_level = "info"
 
 ### Valid Values
 
-- `strict_isolation = true` - Enable strict isolation
-- `strict_isolation = false` - Disable strict isolation (default)
+- `strict_isolation = true` - Enable strict isolation (default)
+- `strict_isolation = false` - Disable strict isolation
 
 ## How It Works
 
@@ -63,9 +67,7 @@ Once bootstrap packages are installed, strict isolation mode:
 3. **Verify isolation:**
    ```bash
    # Check which tools are being used
-   which make    # Should point to /opt/tsi/bin/make
-   which tar     # Should point to /opt/tsi/bin/tar
-   which gcc     # May still point to system gcc (if not built via TSI)
+   tsi doctor    # Lists the TSI toolchain it found
    ```
 
 ## Benefits
@@ -83,8 +85,6 @@ Once bootstrap packages are installed, strict isolation mode:
 
 ## Disabling Strict Isolation
 
-To disable strict isolation, either:
-1. Remove the `strict_isolation` line from `tsi.toml`
-2. Set `strict_isolation = false` in `tsi.toml`
-3. Delete the `tsi.toml` file
+Set `strict_isolation = false` in `tsi.toml`. Removing the line or the file does not disable it,
+because it is on by default.
 

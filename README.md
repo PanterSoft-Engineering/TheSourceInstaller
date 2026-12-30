@@ -22,6 +22,8 @@ Then open a new terminal. Run the same command again to update.
 
 ```bash
 tsi install curl      # build and install a package with its dependencies
+tsi install --dry-run ffmpeg   # see what would be built first
+tsi run make          # build your project against the installed packages
 tsi search ssl        # find packages
 tsi list              # see what's installed
 tsi upgrade           # upgrade everything
@@ -33,5 +35,10 @@ tsi ui                # browse and manage packages interactively
 - **One static binary:** package builds are tested on Linux x86_64 and macOS arm64 ([status](tsi-packages/PACKAGES_STATUS.md)); other Unix-likes are expected to work but untested; Windows is experimental.
 - **Everything from source:** any version, built into its own prefix, never touching the system.
 - **Nothing to set up:** downloads and unpacking are built in; you only need a C compiler and `make`.
+
+## Contribute
+
+Packages are plain JSON files, so adding one is a good first contribution. See
+[CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](docs/developer-guide/roadmap.md).
 
 <sub>MIT License</sub>

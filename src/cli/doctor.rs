@@ -66,7 +66,7 @@ pub fn run(args: DoctorArgs) -> Result<()> {
     if config.strict_isolation && bootstrap_complete {
         checks.detail("Strict isolation enabled; checking TSI toolchain...");
 
-        let tsi_bin = prefix.join("bin");
+        let tsi_bin = prefix.join("install").join("bin");
         for tool in ["gcc", "make", "tar", "patch"] {
             let path = tsi_bin.join(tool);
             if path.is_file() {

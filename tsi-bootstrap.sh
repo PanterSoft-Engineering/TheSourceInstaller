@@ -190,7 +190,7 @@ run_uninstall() {
     fi
     log_info "Removing TSI from $PREFIX_ABS..."
     # Only what TSI created; the prefix itself goes only if that leaves it empty.
-    for d in packages sources build db install tmp-repo-update tmp-self-update; do
+    for d in packages patches sources build db install views logs tmp-repo-update tmp-self-update; do
         rm -rf "${PREFIX_ABS:?}/$d"
     done
     rm -f "$PREFIX_ABS/bin/tsi" "$PREFIX_ABS/bin/tsi.exe" \
@@ -468,17 +468,20 @@ main() {
 
     PATH_PROFILE=""
     log_info ""
-    if setup_path "$PREFIX/bin"; then
+    # Two directories: the programs tsi installs, and tsi itself. Both must exist:
+    # fish_add_path skips directories that do not.
+    mkdir -p "$PREFIX/install/bin"
+    if setup_path "$PREFIX/install/bin" && setup_path "$PREFIX/bin"; then
         log_info "TSI installed successfully!"
         if [ -n "$PATH_PROFILE" ]; then
-            log_info "Added $PREFIX/bin to PATH in $PATH_PROFILE."
+            log_info "Added $PREFIX/bin and $PREFIX/install/bin to PATH in $PATH_PROFILE."
             log_info "Open a new terminal, then try:  tsi install curl"
         else
             log_info "Try:  tsi install curl"
         fi
     else
         log_info "TSI installed successfully!"
-        log_info "Add it to your PATH:  export PATH=\"$PREFIX/bin:\$PATH\""
+        log_info "Add it to your PATH:  export PATH=\"$PREFIX/bin:$PREFIX/install/bin:\$PATH\""
         log_info "Then try:  tsi install curl"
     fi
 }

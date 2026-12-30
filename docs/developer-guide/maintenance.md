@@ -55,12 +55,12 @@ The repair mode will:
 
 ## Uninstalling TSI
 
-### Uninstall with `tsi remove`
+### Uninstall with `tsi self-uninstall`
 
 If TSI is already installed and on your PATH, you can uninstall it with:
 
 ```bash
-tsi remove
+tsi self-uninstall
 ```
 
 You will be asked to confirm. This removes what TSI created in the prefix (binary, completions, package database, and all installed packages), and the prefix directory itself if nothing else is left in it. It refuses to touch system directories such as `/usr`. To skip the prompt (e.g. in scripts), use `--yes`. For a custom prefix, use `--prefix /path/to/tsi`.
@@ -131,7 +131,7 @@ rm -rf /opt/tsi
 ### After Uninstalling
 
 The bootstrap `--uninstall` cleans up your shell profile itself. After any other
-uninstall (`tsi remove`, `make uninstall`, `rm -rf`), you should also:
+uninstall (`tsi self-uninstall`, `make uninstall`, `rm -rf`), you should also:
 
 1. **Remove from PATH**: Edit your shell profile (`~/.bashrc`, `~/.zshrc`, etc.) and
    remove the line ending in `# added by the TSI installer`:

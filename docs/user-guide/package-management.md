@@ -107,6 +107,10 @@ tsi upgrade
 tsi upgrade <package1> <package2>
 ```
 
+Libraries are upgraded before the packages that use them. When you upgrade only a library, TSI
+names the installed packages that were built against the old version and the command that rebuilds
+them.
+
 ## Package Information
 
 ```bash
@@ -130,7 +134,7 @@ tsi uninstall <package1> <package2>
 tsi uninstall <package-name> --prefix /opt/tsi
 ```
 
-**Note**: Removing a package does not remove its dependencies. Dependencies are only removed if no other packages depend on them.
+**Note**: Removing a package does not remove its dependencies.
 
 ## Custom Installation Prefix
 
@@ -153,6 +157,9 @@ TSI builds with one job per CPU by default (`make -j<cpus>` for autotools,
 TSI_JOBS=4 tsi install curl    # cap at four jobs
 TSI_JOBS=1 tsi install curl    # serial
 ```
+
+To compile each package only once for several machines, share a
+[build cache](build-cache.md).
 
 Reach for `TSI_JOBS=1` when a build fails and you need to read the error: a
 parallel build interleaves output from every job, and the failing command's

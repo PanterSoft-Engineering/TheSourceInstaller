@@ -56,12 +56,15 @@ nav:
     - Usage: getting-started/usage.md
   - User Guide:
     - Package Management: user-guide/package-management.md
+    - Using Installed Packages: user-guide/using-installed-packages.md
+    - Build Cache: user-guide/build-cache.md
     - Package Format: user-guide/package-format.md
     - External Packages: user-guide/external-packages.md
     - Version Discovery: user-guide/version-discovery.md
     - Strict Isolation: user-guide/strict-isolation.md
   - Developer Guide:
     - Architecture: developer-guide/architecture.md
+    - Roadmap: developer-guide/roadmap.md
     - Testing: developer-guide/testing.md
     - OS-Specific Config: developer-guide/os-specific-config.md
     - Repository: developer-guide/repository.md

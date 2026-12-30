@@ -123,3 +123,20 @@ fn installed_root_resolves_to_nothing_to_do() {
     let installed: HashSet<String> = ["app".to_string()].into_iter().collect();
     assert!(resolve(&reg, "app", &installed).unwrap().is_empty());
 }
+
+#[test]
+fn a_dependency_with_a_version_builds_before_its_dependent() {
+    let (_t, reg) = registry_of(&[
+        ("app", &["lib@1.0"], &["tool@1.0"]),
+        ("lib", &[], &[]),
+        ("tool", &[], &[]),
+    ]);
+    let unsorted: Vec<_> = ["app", "lib", "tool"]
+        .iter()
+        .map(|n| reg.get(n).unwrap().clone())
+        .collect();
+    // The queue starts from a HashMap: one lucky order proves nothing.
+    for _ in 0..20 {
+        assert_eq!(position(&get_build_order(&unsorted), "app"), 2);
+    }
+}

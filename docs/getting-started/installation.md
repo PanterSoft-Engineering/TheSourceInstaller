@@ -11,7 +11,8 @@ That's all. Open a new terminal and `tsi` is ready. The installer:
 - downloads the pre-built `tsi` binary for your platform (or builds it with cargo
   where there isn't one),
 - installs it to `~/.tsi` along with the package definitions,
-- adds `~/.tsi/bin` to your PATH with one marked line in your shell profile
+- adds `~/.tsi/bin` (tsi) and `~/.tsi/install/bin` (the programs it installs) to your PATH,
+  with one marked line each in your shell profile
   (`~/.zshrc`, `~/.bashrc`, `~/.bash_profile` on macOS, fish's `conf.d`, or
   `~/.profile`).
 
@@ -90,15 +91,15 @@ The installer sets up PATH for you. If you built TSI by hand, or use Windows out
 Git Bash/MSYS2, add the `bin` directory yourself:
 
 ```bash
-export PATH="$HOME/.tsi/bin:$PATH"   # add to your shell profile to keep it
+export PATH="$HOME/.tsi/bin:$HOME/.tsi/install/bin:$PATH"   # add to your shell profile to keep it
 ```
 
 **Windows (PowerShell):**
 ```powershell
-$env:Path += ";$env:USERPROFILE\.tsi\bin"
+$env:Path += ";$env:USERPROFILE\.tsi\bin;$env:USERPROFILE\.tsi\install\bin"
 ```
 
-**Windows (permanent):** Add `%USERPROFILE%\.tsi\bin` to your system PATH via System Properties.
+**Windows (permanent):** Add `%USERPROFILE%\.tsi\bin` and `%USERPROFILE%\.tsi\install\bin` to your system PATH via System Properties.
 
 ## Enable Autocomplete
 

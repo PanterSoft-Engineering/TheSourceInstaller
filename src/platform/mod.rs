@@ -112,6 +112,12 @@ pub const SYSTEM_CONFIG: &str = "/etc/tsi.conf";
 /// environment variable, the prefix the running binary sits in (`<prefix>/bin/tsi`,
 /// only when that is a real TSI prefix), `prefix` in `/etc/tsi.conf`, `~/.tsi`.
 pub fn resolve_prefix(user_prefix: Option<&str>) -> PathBuf {
+    // Builds contain the path of the prefix, so a relative one must not reach them.
+    let prefix = find_prefix(user_prefix);
+    std::path::absolute(&prefix).unwrap_or(prefix)
+}
+
+fn find_prefix(user_prefix: Option<&str>) -> PathBuf {
     if let Some(p) = user_prefix {
         return PathBuf::from(p);
     }

@@ -72,6 +72,7 @@ After installation, TSI creates the following structure:
 │   ├── bin/
 │   ├── lib/
 │   └── include/
+├── views/          # Per package: links to the dependencies it declares
 ├── sources/        # Downloaded source code
 ├── db/             # Package database
 └── packages/       # Package repository

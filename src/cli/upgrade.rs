@@ -1,12 +1,13 @@
-use crate::core::bootstrap;
 use crate::core::config::Config;
 use crate::core::database::{Database, PreviousVersion};
+use crate::core::package::{parse_package_spec, Package};
 use crate::core::registry::Registry;
-use crate::core::resolver;
-use crate::ops::install as ops_install;
+use crate::ops::plan::{self, ExecuteOptions, StaleDependents};
 use crate::ui;
 use anyhow::Result;
 use clap::Args;
+use std::collections::HashSet;
+
 #[derive(Args)]
 pub struct UpgradeArgs {
     pub packages: Vec<String>,
@@ -20,81 +21,131 @@ pub struct UpgradeArgs {
 pub fn run(args: UpgradeArgs) -> Result<()> {
     let (prefix, packages_dir) = crate::cli::resolve_packages_dir(args.prefix.as_deref())?;
     let _guard = crate::ops::install_lock::acquire_install_lock(&prefix)?;
-    let db_dir = prefix.join("db");
 
     let config = Config::load(&prefix);
     let registry = Registry::load_from_dir(&packages_dir)?;
-    let db = Database::new(&db_dir)?;
+    let mut db = Database::new(&prefix.join("db"))?;
 
-    let to_upgrade: Vec<String> = if args.packages.is_empty() {
+    let names: Vec<String> = if args.packages.is_empty() {
         db.list().iter().map(|p| p.name.clone()).collect()
     } else {
         args.packages.clone()
     };
-
-    if to_upgrade.is_empty() {
+    if names.is_empty() {
         ui::output::section("Nothing to upgrade");
         return Ok(());
     }
 
-    for name in &to_upgrade {
-        if let Some(installed) = db.get(name) {
-            if let Some(latest) = registry.get(name) {
-                if latest.version != installed.version {
-                    ui::output::section(format!(
-                        "Upgrading {} from {} to {}",
-                        name, installed.version, latest.version
-                    ));
-                    let mut db_mut = Database::new(&db_dir)?;
-                    // Install dirs are versioned (name-version), so the new version builds
-                    // beside the old one. The old one is removed only once the new one is
-                    // linked and recorded; a failed build leaves it installed and linked.
-                    let old_install_path = std::path::PathBuf::from(&installed.install_path);
-                    let old_version = installed.version.clone();
-                    let mut installed_set = db_mut.installed_set();
-                    installed_set.remove(name);
-                    let packages = resolver::resolve(
-                        &registry,
-                        &format!("{}@{}", name, latest.version),
-                        &installed_set,
-                    )?;
-                    let order = resolver::get_build_order(&packages);
-                    for pkg in &order {
-                        let is_bootstrap_pkg = bootstrap::is_bootstrap_package(&pkg.name);
-                        let bootstrap_complete = bootstrap::is_bootstrap_complete(&db_mut);
-                        let isolated =
-                            config.strict_isolation && bootstrap_complete && !is_bootstrap_pkg;
-
-                        ops_install::install_package(
-                            pkg,
-                            &prefix,
-                            &mut db_mut,
-                            true,
-                            isolated,
-                            args.verbose,
-                        )?;
-                    }
-                    // Keep the replaced version on disk, unlinked, for `tsi rollback`.
-                    crate::ops::rollback::keep_old_install(
-                        name,
-                        PreviousVersion {
-                            version: old_version,
-                            install_path: old_install_path.to_string_lossy().to_string(),
-                        },
-                        &prefix,
-                        &mut db_mut,
-                    )?;
-                } else {
-                    ui::output::detail(format!(
-                        "{} {} is already up to date",
-                        name, installed.version
-                    ));
-                }
-            }
-        } else {
+    let mut outdated: Vec<Package> = Vec::new();
+    for name in &names {
+        let Some(installed) = db.get(name) else {
             ui::output::warning(format!("{} is not installed", name));
+            continue;
+        };
+        // The newest version this machine can build; a newer one for other
+        // platforms must not stop the upgrade of everything else.
+        let versions = registry.get_versions(name).unwrap_or_default();
+        match versions.iter().find(|p| p.supports_host()) {
+            Some(latest) if latest.version != installed.version => outdated.push(latest.clone()),
+            Some(_) => ui::output::detail(format!(
+                "{} {} is already up to date",
+                name, installed.version
+            )),
+            None if versions.is_empty() => {}
+            None => ui::output::warning(format!(
+                "{} has no version for this platform; keeping {}",
+                name, installed.version
+            )),
         }
     }
 
-    Ok(())
+    let mut stale = StaleDependents::default();
+    let result = upgrade_order(&outdated, &registry)
+        .into_iter()
+        .try_for_each(|latest| {
+            upgrade_one(
+                latest,
+                &registry,
+                &mut db,
+                &ExecuteOptions {
+                    prefix: &prefix,
+                    config: &config,
+                    force: true,
+                    rebuild: false,
+                    verbose: args.verbose,
+                },
+                &mut stale,
+            )
+        });
+    // Also after a failure: the libraries replaced before it stay replaced.
+    stale.report(&registry);
+    result
+}
+
+/// Libraries before the packages that use them, so those link against the new
+/// version instead of the one about to be replaced. Follows dependencies through
+/// packages that are up to date themselves.
+fn upgrade_order<'a>(outdated: &'a [Package], registry: &Registry) -> Vec<&'a Package> {
+    fn visit<'a>(
+        spec: &str,
+        outdated: &'a [Package],
+        registry: &Registry,
+        seen: &mut HashSet<String>,
+        order: &mut Vec<&'a Package>,
+    ) {
+        let (name, _) = parse_package_spec(spec);
+        if !seen.insert(name.clone()) {
+            return;
+        }
+        if let Some(def) = registry.get(spec) {
+            for dep in def.dependencies.iter().chain(&def.build_dependencies) {
+                visit(dep, outdated, registry, seen, order);
+            }
+        }
+        order.extend(outdated.iter().find(|p| p.name == name));
+    }
+    let mut seen = HashSet::new();
+    let mut order = Vec::new();
+    for pkg in outdated {
+        visit(&pkg.name, outdated, registry, &mut seen, &mut order);
+    }
+    order
+}
+
+fn upgrade_one(
+    latest: &Package,
+    registry: &Registry,
+    db: &mut Database,
+    opts: &ExecuteOptions,
+    stale: &mut StaleDependents,
+) -> Result<()> {
+    let name = &latest.name;
+    let Some(old) = db.get(name).cloned() else {
+        return Ok(());
+    };
+    ui::output::section(format!(
+        "Upgrading {} from {} to {}",
+        name, old.version, latest.version
+    ));
+    // Install dirs are versioned (name-version), so the new version builds
+    // beside the old one. The old one is removed only once the new one is
+    // linked and recorded; a failed build leaves it installed and linked.
+    let mut installed = db.installed_set();
+    installed.remove(name);
+    let order = plan::plan(registry, &latest.spec(), &installed)?;
+    plan::execute(&order, db, opts)?;
+    stale.built(&order);
+    stale.replaced(name, db, registry);
+    // Keep the replaced version on disk, unlinked, for `tsi rollback`.
+    crate::ops::rollback::keep_old_install(
+        name,
+        PreviousVersion {
+            version: old.version,
+            install_path: old.install_path,
+            build_id: old.build_id,
+            dependencies: Some(old.dependencies),
+        },
+        opts.prefix,
+        db,
+    )
 }
