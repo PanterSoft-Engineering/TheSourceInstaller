@@ -6,7 +6,8 @@ themselves are JSON files in another repository, `tsi-packages`, included here a
 ## Check
 - `make check` before every pull request: format, clippy, tests. The tests need no network and no compiler.
 - Clippy sees only the code of the system it runs on. Changes to `src/platform/` or behind `cfg(...)` are proven by CI,
-  which checks Linux, macOS and Windows.
+  which checks Linux, macOS and Windows. Pull requests skip the macOS binaries and their tests; for a change to macOS code
+  start CI by hand on the branch: `gh workflow run ci.yml --ref <branch>`.
 - Real source builds: `docker/` and the e2e stage in CI. One package: `make validate PKGS="zlib"`. Never start a run over
   the whole catalogue on your own machine: hours, and tens of gigabytes.
 - Try a build without touching an installed TSI: `TSI_PREFIX=<temporary folder> cargo run -- ...`.
@@ -34,4 +35,7 @@ themselves are JSON files in another repository, `tsi-packages`, included here a
 - Bootstrap (`tsi-bootstrap.sh`) must work in a plain POSIX `sh`, with only what a bare system has.
 
 ## Git
-- Branch from `main`, one topic per pull request, messages in English. A bug fix brings a test that fails without it.
+- Branch from `main`. Maintainers collect small finished branches locally in one `integration/<name>` and open one pull
+  request for them: one CI run instead of many. From outside: one topic per
+  pull request.
+- Messages in English. A bug fix brings a test that fails without it.

@@ -122,7 +122,7 @@ runner exists so you get the answer in minutes instead of after a push.
 |---|---|---|
 | `ci.yml` | push / PR (release on `main`) | lint stage: `clippy -D warnings` and `fmt --check` on Linux, macOS and Windows; actionlint; shellcheck over `tsi-bootstrap.sh` and `docker/*.sh`. Then the build and e2e stages below. On a push to `main` it finally tags and publishes the next minor release; a major release is a manual run with `bump = major` |
 | `e2e.yml` | called by `ci.yml` | a real source build of bzip2 inside bare containers on every Linux release architecture: Alpine/Debian/Ubuntu/Fedora natively on x86_64 and aarch64, Alpine and Debian under qemu on i686, armv7, armv6 (Alpine only), riscv64 and ppc64le; plus a zero-dependency proof on each of them that the static binary works with no toolchain at all |
-| `build-binaries.yml` | called by `ci.yml` | the release binary for every shipped platform builds: Linux x86_64/aarch64 natively and i686/armv7/armv6/riscv64/ppc64le with cargo-zigbuild (static, smoke-tested under qemu-user), macOS aarch64 and x86_64, Windows x86_64 and aarch64. the release publishes exactly these artifacts, and runs `cargo test` on the native platforms |
+| `build-binaries.yml` | called by `ci.yml` | the release binary for every shipped platform builds: Linux x86_64/aarch64 natively and i686/armv7/armv6/riscv64/ppc64le with cargo-zigbuild (static, smoke-tested under qemu-user), macOS aarch64 and x86_64 (not on pull requests), Windows x86_64 and aarch64. The release publishes exactly these artifacts, and runs `cargo test` on the native platforms |
 
 **In tsi-packages**
 
@@ -142,3 +142,7 @@ the platform gate and `update --local` self-copy guard (`tests/cli_scenarios.rs`
 
 `ci.yml` runs lint, then the build and test matrix, then the e2e matrix on push and PR.
 A change is expected to be green before merge.
+
+Pull requests do not build the macOS binaries, because GitHub often has no free Mac; clippy still runs there.
+The run on `main` builds them before it releases. For a change to macOS code, check them on the branch first:
+`gh workflow run ci.yml --ref <branch>` runs everything and releases nothing.

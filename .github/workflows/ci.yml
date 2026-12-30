@@ -2,7 +2,8 @@ name: CI
 
 # The single pipeline for every code change, in stages:
 #   1. lint   -- cheap checks that fail in seconds (fmt, clippy, actionlint, shellcheck)
-#   2. build  -- every release platform, with tests and smoke tests
+#   2. build  -- every release platform, with tests and smoke tests; the macOS
+#                binaries only on main and in runs started by hand
 #                (build-binaries.yml, the same matrix the release ships)
 #   3. e2e    -- real installs in distro containers, using the stage-2 binaries
 #                (e2e.yml)
@@ -191,6 +192,11 @@ jobs:
     uses: ./.github/workflows/build-binaries.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      # GitHub often has no free Mac and cancels these legs after 15 minutes.
+      # Pull requests go without them; every release run on main has them, and
+      # nothing is published unless they pass. Change for macOS: start this
+      # workflow by hand on the branch, which builds them too.
+      macos: ${{ github.event_name != 'pull_request' }}
 
   # A failed leg elsewhere in the build (say, Windows) must not skip every
   # container test; a missing artifact still fails its own leg. Only skip when
