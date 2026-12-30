@@ -28,7 +28,7 @@ Without `--prefix`, TSI picks its prefix in this order:
 ## Output Streams
 
 All human-facing progress and diagnostics go to **stderr**. Machine-readable output
-(currently `tsi list --json`) goes to **stdout**, so `tsi list --json > packages.json`
+(`--json`, `tsi env`, and the package list of `tsi install --dry-run`) goes to **stdout**, so `tsi list --json > packages.json`
 captures only clean JSON even when TSI is chatty.
 
 ## Commands
@@ -47,6 +47,7 @@ tsi install <package-name>@<version> [options]
 - `--force` - Force reinstall even if already installed
 - `--prefix PATH` - Installation prefix
 - `--verbose` - Show full build output (default: compact, one line per step like Homebrew)
+- `--dry-run` - Print the packages that would be built, in order, and change nothing
 - `--locked [PATH]` - Install exactly the versions in a lock file (default: `./tsi.lock`); see [Lock](#lock)
 
 **Examples:**
@@ -92,7 +93,7 @@ tsi lock --output ci/tsi.lock
 
 ### Uninstall
 
-Remove an installed package.
+Remove an installed package. `tsi remove` is the same command.
 
 ```bash
 tsi uninstall <package> [package...] [options]
@@ -144,12 +145,12 @@ tsi upgrade curl
 tsi rollback curl
 ```
 
-### Remove
+### Self-uninstall
 
-Uninstall TSI from the system. Removes what TSI created in the prefix (binary, completions, package definitions, sources, builds, package database, and all installed packages); the prefix directory itself is removed only if nothing else is left in it. System directories such as `/usr` are refused outright. You will be asked to confirm unless `--yes` is used.
+Uninstall TSI itself. (Up to version 0.18 this command was called `tsi remove`.) Removes what TSI created in the prefix (binary, completions, package definitions, sources, builds, package database, and all installed packages); the prefix directory itself is removed only if nothing else is left in it. System directories such as `/usr` are refused outright. You will be asked to confirm unless `--yes` is used.
 
 ```bash
-tsi remove [options]
+tsi self-uninstall [options]
 ```
 
 **Options:**
@@ -160,9 +161,9 @@ tsi remove [options]
 **Examples:**
 
 ```bash
-tsi remove                    # Interactive: prompts for confirmation
-tsi remove --prefix /opt/tsi   # Remove custom prefix
-tsi remove --yes              # Non-interactive (e.g. scripts)
+tsi self-uninstall                     # Interactive: prompts for confirmation
+tsi self-uninstall --prefix /opt/tsi   # Remove custom prefix
+tsi self-uninstall --yes               # Non-interactive (e.g. scripts)
 ```
 
 ### Upgrade
@@ -249,6 +250,7 @@ tsi search <query> [options]
 
 **Options:**
 
+- `--json` - Emit `name`, `version` and `description` of each match as JSON on stdout
 - `--prefix PATH` - Installation prefix
 
 **Examples:**
@@ -269,6 +271,7 @@ tsi info <package-name>@<version> [options]
 
 **Options:**
 
+- `--json` - Emit the details, including all `versions`, as JSON on stdout
 - `--prefix PATH` - Installation prefix
 
 **Examples:**
@@ -276,6 +279,28 @@ tsi info <package-name>@<version> [options]
 ```bash
 tsi info curl
 tsi info zlib@1.3.1
+```
+
+### Env
+
+Print the variables that let your own builds use the installed packages, as `export` lines. See
+[Using Installed Packages](../user-guide/using-installed-packages.md).
+
+```bash
+eval "$(tsi env)"
+```
+
+**Options:**
+
+- `--json` - Emit the variables as a JSON object
+- `--prefix PATH` - Installation prefix
+
+### Run
+
+Run one command with those variables set. Exits with the command's exit status.
+
+```bash
+tsi run [--prefix PATH] <command> [arguments...]
 ```
 
 ### Update

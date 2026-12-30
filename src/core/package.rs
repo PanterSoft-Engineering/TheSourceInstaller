@@ -7,6 +7,10 @@ pub struct PackageSource {
     #[serde(rename = "type")]
     pub source_type: String,
     pub url: Option<String>,
+    /// Other hosts serving the same archive (same file, same `sha256`), tried in
+    /// order when `url` cannot be downloaded. Archive sources only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<String>,
     pub branch: Option<String>,
     pub tag: Option<String>,
     pub commit: Option<String>,
@@ -15,6 +19,13 @@ pub struct PackageSource {
     /// When present, the downloaded archive is verified before extraction.
     #[serde(default)]
     pub sha256: Option<String>,
+}
+
+impl PackageSource {
+    /// An archive download whose content nothing vouches for.
+    pub fn is_unverified_download(&self) -> bool {
+        matches!(self.source_type.as_str(), "tarball" | "zip") && self.sha256.is_none()
+    }
 }
 
 /// Single version definition within a package.
@@ -109,7 +120,7 @@ pub struct MultiVersionPackageFile {
 }
 
 /// Resolved package with a single version (name, version, source, deps, build config).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Package {
     pub name: String,
     pub version: String,

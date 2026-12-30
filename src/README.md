@@ -6,7 +6,7 @@ Rust implementation of TSI - single static binary, zero runtime dependencies.
 
 ### Requirements
 
-- Rust toolchain (1.70+)
+- Current stable Rust toolchain
 - For building packages: C compiler (gcc/clang) and make
 
 ### Build

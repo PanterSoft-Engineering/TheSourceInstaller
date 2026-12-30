@@ -48,7 +48,9 @@ src/
 │   ├── mod.rs
 │   ├── fetch.rs      # Git clone, HTTP download, archive extraction
 │   ├── build.rs      # Autotools, CMake, Meson, Make
-│   ├── install.rs    # Copy artifacts to prefix
+│   ├── plan.rs       # What to build in which order, and doing it (install, upgrade, bootstrap)
+│   ├── env.rs        # Environment for `tsi env` and `tsi run`
+│   ├── install.rs    # One package: fetch, build, link, record
 │   ├── uninstall.rs  # Remove installed package
 │   └── link.rs       # Symlink management
 ├── ui/               # User-facing output

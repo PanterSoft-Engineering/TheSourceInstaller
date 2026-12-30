@@ -1,4 +1,4 @@
-//! `tsi remove` and `tsi bootstrap` against a throwaway prefix.
+//! `tsi self-uninstall` and `tsi bootstrap` against a throwaway prefix.
 
 use std::io::Write;
 use std::path::Path;
@@ -32,33 +32,64 @@ fn fake_install(prefix: &Path) {
 }
 
 #[test]
-fn remove_deletes_only_after_a_yes() {
+fn self_uninstall_deletes_only_after_a_yes() {
     let temp = tempfile::tempdir().unwrap();
     let prefix = temp.path().join("prefix");
     fake_install(&prefix);
 
     for answer in ["n\n", "\n"] {
-        let out = tsi(&prefix, &["remove"], answer);
+        let out = tsi(&prefix, &["self-uninstall"], answer);
         assert!(out.status.success(), "{}", combined(&out));
         assert!(prefix.join("bin/tsi").exists(), "answer {answer:?}");
     }
 
-    let out = tsi(&prefix, &["remove"], "y\n");
+    let out = tsi(&prefix, &["self-uninstall"], "y\n");
     assert!(out.status.success(), "{}", combined(&out));
     assert!(!prefix.exists());
 }
 
 #[test]
-fn remove_refuses_a_directory_that_is_not_a_tsi_install() {
+fn self_uninstall_refuses_a_directory_that_is_not_a_tsi_install() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("notes.txt"), "keep").unwrap();
 
-    let out = tsi(temp.path(), &["remove", "--yes"], "");
+    let out = tsi(temp.path(), &["self-uninstall", "--yes"], "");
     assert!(!out.status.success(), "{}", combined(&out));
     assert!(temp.path().join("notes.txt").exists());
 
-    let out = tsi(&temp.path().join("missing"), &["remove", "--yes"], "");
+    let out = tsi(
+        &temp.path().join("missing"),
+        &["self-uninstall", "--yes"],
+        "",
+    );
     assert!(!out.status.success(), "{}", combined(&out));
+}
+
+/// `remove` used to delete TSI. A script or habit from then must not delete anything.
+#[test]
+fn remove_is_about_packages_and_never_deletes_tsi() {
+    let temp = tempfile::tempdir().unwrap();
+    let prefix = temp.path().join("prefix");
+    fake_install(&prefix);
+
+    for args in [&["remove"][..], &["remove", "--yes"]] {
+        let out = tsi(&prefix, args, "y\n");
+        assert!(!out.status.success(), "{}", combined(&out));
+        assert!(prefix.join("bin/tsi").exists());
+    }
+    let out = tsi(&prefix, &["remove"], "");
+    assert!(
+        combined(&out).contains("self-uninstall"),
+        "{}",
+        combined(&out)
+    );
+
+    let out = tsi(&prefix, &["remove", "zlib"], "");
+    assert!(
+        combined(&out).contains("zlib was not installed"),
+        "{}",
+        combined(&out)
+    );
 }
 
 #[test]

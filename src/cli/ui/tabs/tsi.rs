@@ -70,7 +70,12 @@ impl Action {
             // typed-"yes" gate stands in for the interactive confirmation.
             Action::Remove => (
                 "remove tsi".into(),
-                vec!["remove".into(), "--prefix".into(), p, "--yes".into()],
+                vec![
+                    "self-uninstall".into(),
+                    "--prefix".into(),
+                    p,
+                    "--yes".into(),
+                ],
             ),
         }
     }

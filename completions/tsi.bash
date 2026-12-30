@@ -7,18 +7,14 @@ if [ -z "$BASH_VERSION" ]; then
 fi
 
 _tsi_versions() {
-    local repo_dir="$1" pkg_name="$2"
-    [ -z "$repo_dir" ] || [ -z "$pkg_name" ] && return
-    local versions=""
-    for f in "$repo_dir"/*.json; do
-        [ -f "$f" ] || continue
-        if grep -q "\"name\"[[:space:]]*:[[:space:]]*\"${pkg_name}\"" "$f" 2>/dev/null; then
-            local v
-            v=$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$f" 2>/dev/null | head -1 | sed 's/.*"\([^"]*\)".*/\1/')
-            [ -n "$v" ] && versions="${versions} ${v}"
-        fi
-    done
-    echo "$versions" | tr ' ' '\n' | sort -u 2>/dev/null | tr '\n' ' '
+    local file="$1/$2.json"
+    [ -n "$2" ] && [ -f "$file" ] || return 0
+    grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' | tr '\n' ' '
+}
+
+# `tsi list` prints for people, on stderr; only --json goes to stdout.
+_tsi_installed() {
+    tsi list --json 2>/dev/null | sed -n 's/^ *"name": *"\([^"]*\)".*/\1/p'
 }
 
 _tsi() {
@@ -30,35 +26,20 @@ _tsi() {
     cword=$COMP_CWORD
 
     # All TSI commands
-    local commands="install lock uninstall rollback upgrade list search info update self-update doctor remove bootstrap ui --help --version -h -v"
+    local commands="install lock uninstall rollback upgrade list search info env run update self-update self-uninstall doctor remove bootstrap ui --help --version -h -v"
 
     # Handle command-specific completions
     case ${prev} in
         install)
             if [[ ${cur} == -* ]]; then
-                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked" -- ${cur}))
+                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked --dry-run" -- ${cur}))
             elif [[ ${cur} == *@ ]]; then
                 # User typed package@, show versions
                 local pkg_name="${cur%@}"
                 local repo_dir="${HOME}/.tsi/packages"
                 if [ -d "$repo_dir" ] && [ -n "$pkg_name" ]; then
                     # Parse JSON files to get versions
-                    local versions=$(python3 -c "
-import json, os, sys
-repo_dir = os.path.expanduser('$repo_dir')
-pkg_name = '$pkg_name'
-versions = []
-for f in os.listdir(repo_dir):
-    if f.endswith('.json'):
-        try:
-            with open(os.path.join(repo_dir, f), 'r') as file:
-                data = json.load(file)
-                if data.get('name') == pkg_name:
-                    versions.append(data.get('version', 'latest'))
-        except:
-            pass
-print(' '.join(sorted(set(versions), reverse=True)))
-" 2>/dev/null)
+                    local versions=$(_tsi_versions "$repo_dir" "$pkg_name")
                     if [ -n "$versions" ]; then
                         COMPREPLY=($(compgen -W "${versions}" -- ""))
                         # Prefix with package name and @
@@ -94,7 +75,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
             return 0
             ;;
 
-        remove)
+        self-uninstall)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--prefix --yes" -- ${cur}))
             fi
@@ -111,11 +92,11 @@ print(' '.join(sorted(set(versions), reverse=True)))
             COMPREPLY=($(compgen -f -- ${cur}))
             return 0
             ;;
-        uninstall|rollback)
+        uninstall|remove|rollback)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--force --prefix" -- ${cur}))
             else
-                local installed=$(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null)
+                local installed=$(_tsi_installed)
                 if [ -n "$installed" ]; then
                     COMPREPLY=($(compgen -W "${installed}" -- ${cur}))
                 fi
@@ -124,7 +105,9 @@ print(' '.join(sorted(set(versions), reverse=True)))
             ;;
 
         info)
-            if [[ ${cur} == *@ ]]; then
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--json --prefix" -- ${cur}))
+            elif [[ ${cur} == *@ ]]; then
                 local pkg_name="${cur%@}"
                 local repo_dir="${HOME}/.tsi/packages"
                 if [ -d "$repo_dir" ] && [ -n "$pkg_name" ]; then
@@ -187,7 +170,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--prefix --verbose" -- ${cur}))
             else
-                local installed=$(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null)
+                local installed=$(_tsi_installed)
                 [ -n "$installed" ] && COMPREPLY=($(compgen -W "${installed}" -- ${cur}))
             fi
             return 0
@@ -212,7 +195,23 @@ print(' '.join(sorted(set(versions), reverse=True)))
             return 0
             ;;
 
-        search|ui)
+        env|search)
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--json --prefix" -- ${cur}))
+            fi
+            return 0
+            ;;
+
+        run)
+            if [[ ${cur} == -* ]]; then
+                COMPREPLY=($(compgen -W "--prefix" -- ${cur}))
+            else
+                COMPREPLY=($(compgen -c -- ${cur}))
+            fi
+            return 0
+            ;;
+
+        ui)
             if [[ ${cur} == -* ]]; then
                 COMPREPLY=($(compgen -W "--prefix" -- ${cur}))
             fi
@@ -260,7 +259,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 return 0
             elif [[ ${cur} == -* ]]; then
                 # Complete install options
-                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked" -- ${cur}))
+                COMPREPLY=($(compgen -W "--force --prefix --verbose --locked --dry-run" -- ${cur}))
                 return 0
             else
                 # Complete packages
@@ -282,7 +281,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 COMPREPLY=($(compgen -W "--repo --local --prefix" -- ${cur}))
                 return 0
             fi
-        elif [[ "${COMP_WORDS[i]}" == "uninstall" || "${COMP_WORDS[i]}" == "rollback" ]]; then
+        elif [[ "${COMP_WORDS[i]}" == "uninstall" || "${COMP_WORDS[i]}" == "remove" || "${COMP_WORDS[i]}" == "rollback" ]]; then
             if [[ ${prev} == "--prefix" ]]; then
                 COMPREPLY=($(compgen -d -- ${cur}))
                 return 0
@@ -290,7 +289,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 COMPREPLY=($(compgen -W "--force --prefix" -- ${cur}))
                 return 0
             else
-                local installed=$(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null)
+                local installed=$(_tsi_installed)
                 [ -n "$installed" ] && COMPREPLY=($(compgen -W "${installed}" -- ${cur}))
                 return 0
             fi
@@ -302,7 +301,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 COMPREPLY=($(compgen -W "--prefix --verbose" -- ${cur}))
                 return 0
             else
-                local installed=$(tsi list 2>/dev/null | grep -E "^  " | awk '{print $1}' | sed 's/://' 2>/dev/null)
+                local installed=$(_tsi_installed)
                 [ -n "$installed" ] && COMPREPLY=($(compgen -W "${installed}" -- ${cur}))
                 return 0
             fi
@@ -311,7 +310,7 @@ print(' '.join(sorted(set(versions), reverse=True)))
                 COMPREPLY=($(compgen -d -- ${cur}))
                 return 0
             elif [[ ${cur} == -* ]]; then
-                COMPREPLY=($(compgen -W "--prefix" -- ${cur}))
+                COMPREPLY=($(compgen -W "--json --prefix" -- ${cur}))
                 return 0
             else
                 local repo_dir="${HOME}/.tsi/packages"

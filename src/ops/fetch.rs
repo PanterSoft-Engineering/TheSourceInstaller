@@ -53,6 +53,20 @@ fn cached_archive_name(name: &str, version: &str, url: &str) -> String {
     format!("{}-{}{}", name, version, ext)
 }
 
+/// Removes the kept archive of `pkg`, so that the next fetch downloads it.
+pub fn discard_archive(pkg: &Package, sources: &Path) -> Result<()> {
+    let Some(url) = &pkg.source.url else {
+        return Ok(());
+    };
+    let archive = sources.join(cached_archive_name(&pkg.name, &pkg.version, url));
+    match std::fs::remove_file(&archive) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Remove outdated {}", archive.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::path::PathBuf> {
     let url = pkg
         .source
@@ -64,33 +78,13 @@ fn fetch_archive(pkg: &Package, dest_dir: &Path, force: bool) -> Result<std::pat
 
     let archive_path = dest_dir.join(cached_archive_name(&pkg.name, &pkg.version, url));
 
-    if !archive_path.exists() || force {
-        download_file_with_retry(url, &archive_path)?;
-    }
+    let urls = candidate_urls(url, &pkg.source.mirrors);
 
-    // Verify SHA-256 checksum if the package definition supplies one, whether the archive
-    // was just downloaded or reused from a previous run. This catches a truncated/corrupt
-    // file left behind by a failed prior run that would otherwise be handed to extraction.
-    if let Some(expected) = &pkg.source.sha256 {
-        let actual = crate::util::sha256::sha256_file(&archive_path)
-            .context("Computing SHA-256 of archive")?;
-        if actual != expected.to_lowercase() {
-            // Remove the bad file and re-download once before giving up.
-            let _ = std::fs::remove_file(&archive_path);
-            download_file_with_retry(url, &archive_path)?;
-            let actual = crate::util::sha256::sha256_file(&archive_path)
-                .context("Computing SHA-256 of re-downloaded archive")?;
-            if actual != expected.to_lowercase() {
-                let _ = std::fs::remove_file(&archive_path);
-                anyhow::bail!(
-                    "SHA-256 mismatch for {}: expected {}, got {}",
-                    archive_path.display(),
-                    expected,
-                    actual
-                );
-            }
-        }
-        log::debug!("SHA-256 verified for {}", archive_path.display());
+    // An archive kept from an earlier run is checked too: a truncated or corrupt one
+    // must not reach the extraction.
+    let expected = pkg.source.sha256.as_deref();
+    if force || !archive_path.exists() || check_sha256(&archive_path, expected).is_err() {
+        download_from_any(&urls, &archive_path, expected)?;
     }
 
     let target_dir = dest_dir.join(format!("{}-{}", pkg.name, pkg.version));
@@ -258,10 +252,76 @@ fn fetch_attempts() -> u32 {
         .unwrap_or(5)
 }
 
+/// The primary URL followed by its mirrors, without repeats.
+fn candidate_urls<'a>(url: &'a str, mirrors: &'a [String]) -> Vec<&'a str> {
+    let mut urls = vec![url];
+    for m in mirrors {
+        if !urls.contains(&m.as_str()) {
+            urls.push(m);
+        }
+    }
+    urls
+}
+
+/// Download from the first URL that works. With more than one candidate each
+/// gets at most two attempts, so a dead host costs seconds, not minutes; a
+/// refusal (404, 403) moves on to the next host too, since a mirror may lack
+/// the file. The error names every host tried.
+fn download_from_any(urls: &[&str], dest: &Path, sha256: Option<&str>) -> Result<()> {
+    if let [only] = urls {
+        download_file_with_retry(only, dest)?;
+        return check_sha256(dest, sha256).or_else(|e| {
+            log::warn!("{e:#}. Downloading it once more.");
+            download_file_with_retry(only, dest)?;
+            check_sha256(dest, sha256)
+        });
+    }
+    let mut failures = Vec::new();
+    for url in urls {
+        // A host that answers with the wrong file is as useless as one that does not answer.
+        let fetched = download_attempts(url, dest, fetch_attempts().min(2))
+            .and_then(|()| check_sha256(dest, sha256));
+        match fetched {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                log::warn!("Download from {} failed: {}. Trying the next host.", url, e);
+                failures.push(format!("{}: {}", url, e));
+            }
+        }
+    }
+    anyhow::bail!(
+        "Download failed from every host:\n  {}",
+        failures.join("\n  ")
+    )
+}
+
+/// Removes `archive` and fails if it does not have the checksum of the definition.
+fn check_sha256(archive: &Path, expected: Option<&str>) -> Result<()> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let actual =
+        crate::util::sha256::sha256_file(archive).context("Computing SHA-256 of archive")?;
+    if actual != expected.to_lowercase() {
+        let _ = std::fs::remove_file(archive);
+        anyhow::bail!(
+            "SHA-256 mismatch for {}: expected {}, got {}",
+            archive.display(),
+            expected,
+            actual
+        );
+    }
+    log::debug!("SHA-256 verified for {}", archive.display());
+    Ok(())
+}
+
 /// Download `url` to `dest`, retrying transient failures with backoff
 /// (see `retry_delay_secs`). A refusal from the server fails at once.
 fn download_file_with_retry(url: &str, dest: &Path) -> Result<()> {
-    let max_attempts = fetch_attempts();
+    download_attempts(url, dest, fetch_attempts())
+}
+
+fn download_attempts(url: &str, dest: &Path, max_attempts: u32) -> Result<()> {
     for attempt in 0..max_attempts {
         match download_file(url, dest) {
             Ok(()) => return Ok(()),
@@ -383,11 +443,11 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(BufReader::new(file)).context("Open zip")?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).context("Zip entry")?;
-        let name = entry.name();
+        let name = entry.name().context("Zip entry name")?.into_owned();
         if name.contains("..") {
             continue;
         }
-        let out_path = dest.join(name);
+        let out_path = dest.join(&name);
         if !out_path.starts_with(dest) {
             continue;
         }
@@ -680,7 +740,7 @@ mod tests {
         {
             use std::io::Write;
             let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts: zip::write::FileOptions = Default::default();
+            let opts: zip::write::SimpleFileOptions = Default::default();
             zip.start_file("../escaped.txt", opts).unwrap();
             zip.write_all(b"pwned").unwrap();
             zip.start_file("safe.txt", opts).unwrap();
@@ -708,7 +768,7 @@ mod tests {
         {
             use std::io::Write;
             let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts: zip::write::FileOptions = Default::default();
+            let opts: zip::write::SimpleFileOptions = Default::default();
             zip.start_file("pkg-1.0/src/main.c", opts).unwrap();
             zip.write_all(b"int main(){}").unwrap();
             zip.finish().unwrap();
@@ -800,6 +860,94 @@ mod tests {
         assert!(download_file(&format!("http://127.0.0.1:{port}/x"), &dest).is_err());
         assert!(!dest.exists());
         assert!(!dir.path().join("p-1.tar.gz.part").exists());
+    }
+
+    /// Serve `n` requests on a local port, each answered with `reply`.
+    fn serve(reply: &'static [u8], n: usize) -> u16 {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(n) {
+                let mut s = stream.unwrap();
+                let mut req = [0u8; 1024];
+                let _ = std::io::Read::read(&mut s, &mut req);
+                let _ = s.write_all(reply);
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_host_with_the_wrong_file_is_passed_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.tar.gz");
+        let address = |port| format!("http://127.0.0.1:{port}/a.tar.gz");
+        let wrong = address(serve(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npage",
+            5,
+        ));
+        let right = address(serve(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\narchive",
+            1,
+        ));
+        let sum = crate::util::sha256::sha256_hex(b"archive");
+        download_from_any(&[&wrong, &right], &dest, Some(&sum)).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "archive");
+
+        for urls in [&[wrong.as_str()][..], &[&wrong, &wrong]] {
+            let err = download_from_any(urls, &dest, Some(&sum)).unwrap_err();
+            assert!(err.to_string().contains("SHA-256 mismatch"), "{err}");
+            assert!(!dest.exists(), "the wrong file stays");
+        }
+    }
+
+    #[test]
+    fn download_falls_over_to_a_working_mirror() {
+        let dead = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let good = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 1);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let a = format!("http://127.0.0.1:{dead}/x");
+        let b = format!("http://127.0.0.1:{good}/x");
+        download_from_any(&[a.as_str(), b.as_str()], &dest, None).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn download_names_every_host_when_all_fail() {
+        let one = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let two = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", 4);
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("p-1.tar.gz");
+        let a = format!("http://127.0.0.1:{one}/x");
+        let b = format!("http://127.0.0.1:{two}/x");
+        let err = download_from_any(&[a.as_str(), b.as_str()], &dest, None).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains(&a) && msg.contains(&b), "{msg}");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn candidate_urls_put_the_primary_first_and_drop_repeats() {
+        let m = vec![
+            "https://b/x".to_string(),
+            "https://a/x".to_string(),
+            "https://b/x".to_string(),
+        ];
+        assert_eq!(
+            candidate_urls("https://a/x", &m),
+            vec!["https://a/x", "https://b/x"]
+        );
+        assert_eq!(candidate_urls("https://a/x", &[]), vec!["https://a/x"]);
+    }
+
+    #[test]
+    fn mirrors_are_read_from_the_definition() {
+        let json = r#"{"name":"p","version":"1.0","source":{"type":"tarball",
+            "url":"https://a/x.tar.gz","mirrors":["https://b/x.tar.gz"],"sha256":"00"}}"#;
+        let pkg = crate::core::package::parse_package_file(json).unwrap()[0].clone();
+        assert_eq!(pkg.source.mirrors, vec!["https://b/x.tar.gz"]);
     }
 
     #[test]

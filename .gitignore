@@ -48,7 +48,6 @@ site/
 .venv/
 *.bak2
 *.bak
-Cargo.lock
 graphify-out/*
 .validate-logs/
 

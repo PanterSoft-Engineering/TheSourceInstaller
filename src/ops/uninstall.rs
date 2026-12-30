@@ -1,4 +1,5 @@
 use crate::core::database::Database;
+use crate::ops::view;
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::Path;
@@ -19,7 +20,9 @@ pub fn uninstall_package(name: &str, prefix: &Path, db: &mut Database) -> Result
         remove_old_install(Path::new(&prev.install_path), prefix)?;
     }
 
+    view::remove(prefix, install_path)?;
     db.remove(name)?;
+    view::refresh(prefix, name, db)?;
     Ok(true)
 }
 
@@ -30,7 +33,7 @@ pub fn remove_old_install(old_install_path: &Path, prefix: &Path) -> Result<()> 
         remove_symlinks_to_package(old_install_path, &prefix.join("install"))?;
         fs::remove_dir_all(old_install_path).context("Remove old install dir")?;
     }
-    Ok(())
+    view::remove(prefix, old_install_path)
 }
 
 /// Undoes `link::create_symlinks`: it links `lib64` into `lib` and recurses into
