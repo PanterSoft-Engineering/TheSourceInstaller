@@ -18,97 +18,57 @@ on:
         required: false
         type: string
         default: ''
+      macos:
+        description: 'Also build the macOS binaries'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
+  # The platforms are listed in .github/release-platforms.json:
+  # platform: the release asset suffix (tsi-<platform>). tsi-bootstrap.sh
+  #   and `tsi self-update` (platform::release_platform) derive the same
+  #   names, so a rename there must happen here too.
+  # mode: native builds on a runner of that architecture; zig
+  #   cross-compiles with cargo-zigbuild, since there is no hosted runner
+  #   for it. cross-rs has no musl image for riscv64 or ppc64le, zig does.
+  # run: how to smoke-test the binary on this runner (a qemu-user
+  #   binary for the zig legs, "native" to exec it directly).
+  # test: whether `cargo test` can run on this runner for this target.
+  # Linux legs build fully static musl binaries so they run unmodified
+  # on Alpine/musl and on older-glibc distros (no glibc version skew).
+  # darwin-x86_64 is cross-compiled on the Apple Silicon runner instead of
+  # pinned to an Intel image that GitHub is retiring; Rosetta 2 runs the
+  # smoke test.
+  legs:
+    name: Platforms
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - id: pick
+        env:
+          MACOS: ${{ inputs.macos }}
+        run: |
+          matrix=$(jq -c --argjson macos "$MACOS" \
+            'map(select($macos or (.platform | startswith("darwin-") | not)))' .github/release-platforms.json)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          jq -r '.[].platform' <<< "$matrix"
+
   build:
     name: Build ${{ matrix.platform }}
+    needs: legs
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # platform: the release asset suffix (tsi-<platform>). tsi-bootstrap.sh
-        #   and `tsi self-update` (platform::release_platform) derive the same
-        #   names, so a rename here must happen there too.
-        # mode: native builds on a runner of that architecture; zig
-        #   cross-compiles with cargo-zigbuild, since there is no hosted runner
-        #   for it. cross-rs has no musl image for riscv64 or ppc64le, zig does.
-        # run: how to smoke-test the binary on this runner (a qemu-user
-        #   binary for the zig legs, "native" to exec it directly).
-        # test: whether `cargo test` can run on this runner for this target.
-        include:
-          # Linux legs build fully static musl binaries so they run unmodified
-          # on Alpine/musl and on older-glibc distros (no glibc version skew).
-          - platform: linux-x86_64
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            mode: native
-            run: native
-            test: true
-          - platform: linux-aarch64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-            mode: native
-            run: native
-            test: true
-          - platform: linux-i686
-            runner: ubuntu-latest
-            target: i686-unknown-linux-musl
-            mode: zig
-            run: qemu-i386
-            test: false
-          - platform: linux-armv7
-            runner: ubuntu-latest
-            target: armv7-unknown-linux-musleabihf
-            mode: zig
-            run: qemu-arm
-            test: false
-          - platform: linux-armv6
-            runner: ubuntu-latest
-            target: arm-unknown-linux-musleabihf
-            mode: zig
-            run: qemu-arm
-            test: false
-          - platform: linux-riscv64
-            runner: ubuntu-latest
-            target: riscv64gc-unknown-linux-musl
-            mode: zig
-            run: qemu-riscv64
-            test: false
-          - platform: linux-ppc64le
-            runner: ubuntu-latest
-            target: powerpc64le-unknown-linux-musl
-            mode: zig
-            run: qemu-ppc64le
-            test: false
-          - platform: darwin-aarch64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-            mode: native
-            run: native
-            test: true
-          # Cross-compiled on the Apple Silicon runner instead of pinned to an
-          # Intel image that GitHub is retiring; Rosetta 2 runs the smoke test.
-          - platform: darwin-x86_64
-            runner: macos-latest
-            target: x86_64-apple-darwin
-            mode: native
-            run: native
-            test: false
-          - platform: windows-x86_64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            mode: native
-            run: native
-            test: true
-          - platform: windows-aarch64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            mode: native
-            run: native
-            test: true
+        include: ${{ fromJSON(needs.legs.outputs.matrix) }}
 
     steps:
       - name: Checkout code

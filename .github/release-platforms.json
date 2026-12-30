@@ -1,0 +1,13 @@
+[
+  {"platform": "linux-x86_64", "runner": "ubuntu-latest", "target": "x86_64-unknown-linux-musl", "mode": "native", "run": "native", "test": true},
+  {"platform": "linux-aarch64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-musl", "mode": "native", "run": "native", "test": true},
+  {"platform": "linux-i686", "runner": "ubuntu-latest", "target": "i686-unknown-linux-musl", "mode": "zig", "run": "qemu-i386", "test": false},
+  {"platform": "linux-armv7", "runner": "ubuntu-latest", "target": "armv7-unknown-linux-musleabihf", "mode": "zig", "run": "qemu-arm", "test": false},
+  {"platform": "linux-armv6", "runner": "ubuntu-latest", "target": "arm-unknown-linux-musleabihf", "mode": "zig", "run": "qemu-arm", "test": false},
+  {"platform": "linux-riscv64", "runner": "ubuntu-latest", "target": "riscv64gc-unknown-linux-musl", "mode": "zig", "run": "qemu-riscv64", "test": false},
+  {"platform": "linux-ppc64le", "runner": "ubuntu-latest", "target": "powerpc64le-unknown-linux-musl", "mode": "zig", "run": "qemu-ppc64le", "test": false},
+  {"platform": "darwin-aarch64", "runner": "macos-latest", "target": "aarch64-apple-darwin", "mode": "native", "run": "native", "test": true},
+  {"platform": "darwin-x86_64", "runner": "macos-latest", "target": "x86_64-apple-darwin", "mode": "native", "run": "native", "test": false},
+  {"platform": "windows-x86_64", "runner": "windows-latest", "target": "x86_64-pc-windows-msvc", "mode": "native", "run": "native", "test": true},
+  {"platform": "windows-aarch64", "runner": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "mode": "native", "run": "native", "test": true}
+]
