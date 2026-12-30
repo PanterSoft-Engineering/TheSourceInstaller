@@ -1,0 +1,4 @@
+# License log, format: licenses.py --help. Read in the LICENSE file of each wheel on PyPI.
+package PyPI/colorama@0.4.6 BSD-3-Clause  # 2026-12-30 docs site build only, does not ship; PyPI names just "BSD License"
+package PyPI/gitdb@4.0.12 BSD-3-Clause  # 2026-12-30 docs site build only, does not ship; PyPI names just "BSD License"
+package PyPI/jinja2@3.1.6 BSD-3-Clause  # 2026-12-30 docs site build only, does not ship; PyPI names just "BSD License"
