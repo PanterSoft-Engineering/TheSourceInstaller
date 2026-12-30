@@ -41,4 +41,4 @@ tsi ui                # browse and manage packages interactively
 Packages are plain JSON files, so adding one is a good first contribution. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](docs/developer-guide/roadmap.md).
 
-<sub>MIT License</sub>
+<sub>[MIT License](LICENSE)</sub>

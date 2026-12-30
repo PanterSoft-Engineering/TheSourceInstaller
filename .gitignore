@@ -51,3 +51,4 @@ site/
 graphify-out/*
 .validate-logs/
 
+/THIRD-PARTY-NOTICES.txt
