@@ -1,8 +1,9 @@
 # Position and Roadmap
 
 Where TSI stands against other package managers, and what has to happen before
-developers outside the project pick it. Written 2026-12-25. Catalogue numbers come from
-`tsi-packages` (`origin/main`, status of 2026-12-20); claims about other tools link their source.
+developers outside the project pick it. Written 2026-12-25. Catalogue counts use
+[the 2026-12-31 snapshot of `tsi-packages`](https://github.com/PanterSoft-Engineering/tsi-packages/tree/b230b4fbe089954e62559b9d374ecddb9ea211be/packages);
+the platform build results are from 2026-12-20. Claims about other tools link their source.
 
 ## Verdict
 
@@ -15,7 +16,7 @@ binary-first tools step back:
 | Intel Macs | Homebrew no longer builds bottles for them and expects to drop them in or after September 2027 ([support tiers](https://docs.brew.sh/Support-Tiers)) | A tested platform with a pre-built `tsi` |
 | Older Linux without root | Homebrew's tier 1 needs glibc 2.39 or newer; older systems are tier 2 and get Homebrew's own glibc | A static binary, any prefix, links against the system's own glibc |
 | 32-bit and unusual CPUs | Homebrew does not run on 32-bit x86, and 32-bit ARM gets no bottles ([Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux)) | Pre-built `tsi` for i686, armv6, armv7, riscv64, ppc64le; the packages are untested there |
-| A specific older version | Depends on the tool | 3,259 versions of 405 packages, each selectable with `name@version` |
+| A specific older version | Depends on the tool | 3,080 versions of 405 packages, each selectable with `name@version` |
 
 The nearest competitor for this audience is Spack: also source-based, no root needed, with
 [lock files and environments](https://spack.readthedocs.io/en/latest/environments.html) and binary
@@ -37,7 +38,7 @@ Ordered by how early it stops a new user.
 | 4 | No way to see what an install will build before it starts | Fixed: `tsi install --dry-run` |
 | 5 | Every machine compiles everything; no binaries are shared, not even inside one team | Fixed for a shared directory at one prefix path: [build cache](../user-guide/build-cache.md). Downloads over HTTP open |
 | 6 | One global prefix. Two projects cannot need different versions of a library | Open: needs a design decision |
-| 7 | 2,635 of 3,253 archive versions have no checksum. Every package from an archive has one for its newest version | TSI now warns; backfill open |
+| 7 | Older archive versions lacked checksums | Fixed: all 3,074 archive versions in the catalogue have a SHA-256 checksum |
 | 8 | Intel macOS: 261 built, 54 failed, 82 skipped, 8 not supported | Open |
 | 9 | `tsi install curl`, the README's first example, builds 15 packages, among them perl, bash and coreutils, even where the system already has them | Open: use suitable system tools for build dependencies |
 | 10 | 179 old versions could not be built: they were recorded with the newest version's recipe, which does not fit their archive | Fixed: removed, and the updater no longer records versions without an archive |

@@ -29,7 +29,7 @@ themselves are JSON files in another repository, `tsi-packages`, included here a
 - `completions/tsi.bash` and `completions/tsi.zsh` are written by hand. A new command or option also goes there and into
   `docs/reference/cli-reference.md`.
 - Text for people goes to stderr. stdout is for `--json`, which scripts read.
-- `Cargo.lock` is ignored by git: every machine resolves dependencies anew, so a check can turn red without a code change.
+- Git tracks `Cargo.lock`. CI builds and tests with `--locked`; commit lockfile changes with the dependency change that requires them.
 - The workflows of this public repository also run on self-hosted machines. No step may change such a machine (install
   packages, `sudo`), and pull requests from forks stay on GitHub's own runners.
 - Bootstrap (`tsi-bootstrap.sh`) must work in a plain POSIX `sh`, with only what a bare system has.
