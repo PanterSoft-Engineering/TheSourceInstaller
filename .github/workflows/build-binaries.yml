@@ -110,6 +110,13 @@ jobs:
         with:
           key: ${{ matrix.platform }}-cargo-${{ hashFiles('Cargo.lock') }}
 
+      # Cargo.lock also records the version of tsi itself. Without this, --locked
+      # refuses the version set above. After the cache step, so that a new
+      # version does not change the cache key.
+      - name: Set release version in Cargo.lock
+        if: ${{ inputs.version != '' }}
+        run: cargo update --workspace
+
       - name: Build
         shell: bash
         env:
