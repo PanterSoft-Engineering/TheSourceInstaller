@@ -110,6 +110,13 @@ jobs:
         with:
           key: ${{ matrix.platform }}-cargo-${{ hashFiles('Cargo.lock') }}
 
+      # Cargo.lock also records the version of tsi itself. Without this, --locked
+      # refuses the version set above. After the cache step, so that a new
+      # version does not change the cache key.
+      - name: Set release version in Cargo.lock
+        if: ${{ inputs.version != '' }}
+        run: cargo update --workspace
+
       - name: Build
         shell: bash
         env:
@@ -119,9 +126,9 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           if [ "$MODE" = zig ]; then
-            cargo zigbuild --release --target "$TARGET"
+            cargo zigbuild --locked --release --target "$TARGET"
           else
-            cargo build --release --target "$TARGET"
+            cargo build --locked --release --target "$TARGET"
           fi
 
       - name: Run tests
@@ -130,7 +137,7 @@ jobs:
         env:
           LZMA_API_STATIC: "1"
           TARGET: ${{ matrix.target }}
-        run: cargo test --no-fail-fast --target "$TARGET"
+        run: cargo test --locked --no-fail-fast --target "$TARGET"
 
       - name: Locate binary
         id: bin
